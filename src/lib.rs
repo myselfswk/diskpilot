@@ -1,0 +1,13 @@
+pub mod analysis;
+pub mod app;
+pub mod cleanup;
+pub mod config;
+pub mod core;
+pub mod db;
+pub mod discovery;
+pub mod domain;
+pub mod duplicates;
+pub mod platform;
+pub mod scanner;
+pub mod ui;
+pub mod utils;

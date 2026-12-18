@@ -1,0 +1,192 @@
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use rusqlite::{OptionalExtension, Row, params};
+use uuid::Uuid;
+
+use crate::db::connection::Database;
+use crate::db::error::{DbError, DbResult, map_sqlite_err};
+use crate::db::repositories::{
+    from_sql_u64, parse_datetime, parse_enum, parse_opt_datetime, parse_uuid, path_to_str,
+    str_to_path, to_sql_i64,
+};
+use crate::domain::cleanup::{CleanupRecord, CleanupStatus};
+
+pub fn create(db: &Database, record: &CleanupRecord) -> DbResult<()> {
+    record.validate()?;
+    db.conn()
+        .execute(
+            r#"
+            INSERT INTO cleanup_records (
+                id, file_entry_id, original_path, destination_path,
+                size_bytes, operation_type, status, created_at,
+                completed_at, error_message
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+            params![
+                record.id.to_string(),
+                record.file_entry_id.map(|id| id.to_string()),
+                path_to_str(&record.original_path),
+                record.destination_path.as_deref().map(path_to_str),
+                to_sql_i64(record.size_bytes, "size_bytes")?,
+                record.operation_type.as_str(),
+                record.status.as_str(),
+                record.created_at.to_rfc3339(),
+                record.completed_at.map(|dt| dt.to_rfc3339()),
+                record.error_message.as_deref(),
+            ],
+        )
+        .map_err(map_sqlite_err)?;
+    Ok(())
+}
+
+pub fn update_status(
+    db: &Database,
+    id: Uuid,
+    status: CleanupStatus,
+    destination_path: Option<&Path>,
+    completed_at: Option<DateTime<Utc>>,
+    error_message: Option<&str>,
+) -> DbResult<()> {
+    let affected = db
+        .conn()
+        .execute(
+            r#"
+            UPDATE cleanup_records
+            SET status = ?2,
+                destination_path = COALESCE(?3, destination_path),
+                completed_at = ?4,
+                error_message = ?5
+            WHERE id = ?1
+            "#,
+            params![
+                id.to_string(),
+                status.as_str(),
+                destination_path.map(path_to_str),
+                completed_at.map(|dt| dt.to_rfc3339()),
+                error_message,
+            ],
+        )
+        .map_err(map_sqlite_err)?;
+
+    if affected == 0 {
+        return Err(DbError::NotFound {
+            entity: "cleanup_record",
+            id: id.to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub fn get_by_id(db: &Database, id: Uuid) -> DbResult<Option<CleanupRecord>> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached(
+            r#"
+            SELECT id, file_entry_id, original_path, destination_path,
+                   size_bytes, operation_type, status, created_at,
+                   completed_at, error_message
+            FROM cleanup_records
+            WHERE id = ?1
+            "#,
+        )
+        .map_err(map_sqlite_err)?;
+
+    stmt.query_row([id.to_string()], row_to_cleanup_record)
+        .optional()
+        .map_err(map_sqlite_err)?
+        .transpose()
+}
+
+pub fn list_history(db: &Database, limit: usize, offset: usize) -> DbResult<Vec<CleanupRecord>> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached(
+            r#"
+            SELECT id, file_entry_id, original_path, destination_path,
+                   size_bytes, operation_type, status, created_at,
+                   completed_at, error_message
+            FROM cleanup_records
+            ORDER BY created_at DESC
+            LIMIT ?1 OFFSET ?2
+            "#,
+        )
+        .map_err(map_sqlite_err)?;
+
+    let rows = stmt
+        .query_map(
+            params![
+                to_sql_i64(limit as u64, "limit")?,
+                to_sql_i64(offset as u64, "offset")?,
+            ],
+            row_to_cleanup_record,
+        )
+        .map_err(map_sqlite_err)?;
+
+    collect_rows(rows)
+}
+
+pub fn list_recoverable(db: &Database, limit: usize) -> DbResult<Vec<CleanupRecord>> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached(
+            r#"
+            SELECT id, file_entry_id, original_path, destination_path,
+                   size_bytes, operation_type, status, created_at,
+                   completed_at, error_message
+            FROM cleanup_records
+            WHERE status = 'completed'
+              AND operation_type IN ('move_to_quarantine', 'move_to_trash')
+            ORDER BY completed_at DESC, created_at DESC
+            LIMIT ?1
+            "#,
+        )
+        .map_err(map_sqlite_err)?;
+
+    let rows = stmt
+        .query_map([to_sql_i64(limit as u64, "limit")?], row_to_cleanup_record)
+        .map_err(map_sqlite_err)?;
+
+    collect_rows(rows)
+}
+
+fn collect_rows<'a, I>(rows: I) -> DbResult<Vec<CleanupRecord>>
+where
+    I: Iterator<Item = rusqlite::Result<DbResult<CleanupRecord>>> + 'a,
+{
+    let mut records = Vec::new();
+    for item in rows {
+        records.push(item.map_err(map_sqlite_err)??);
+    }
+    Ok(records)
+}
+
+fn row_to_cleanup_record(row: &Row<'_>) -> rusqlite::Result<DbResult<CleanupRecord>> {
+    let id_str: String = row.get(0)?;
+    let entry_id_str: Option<String> = row.get(1)?;
+    let original_path: String = row.get(2)?;
+    let destination_path: Option<String> = row.get(3)?;
+    let size_bytes: i64 = row.get(4)?;
+    let op_type_str: String = row.get(5)?;
+    let status_str: String = row.get(6)?;
+    let created_str: String = row.get(7)?;
+    let completed_str: Option<String> = row.get(8)?;
+    let error_message: Option<String> = row.get(9)?;
+
+    Ok((|| {
+        Ok(CleanupRecord {
+            id: parse_uuid(&id_str, "cleanup_records.id")?,
+            file_entry_id: entry_id_str
+                .map(|s| parse_uuid(&s, "cleanup_records.file_entry_id"))
+                .transpose()?,
+            original_path: str_to_path(original_path),
+            destination_path: destination_path.map(str_to_path),
+            size_bytes: from_sql_u64(size_bytes, "size_bytes")?,
+            operation_type: parse_enum(&op_type_str)?,
+            status: parse_enum(&status_str)?,
+            created_at: parse_datetime(&created_str, "cleanup_records.created_at")?,
+            completed_at: parse_opt_datetime(completed_str, "cleanup_records.completed_at")?,
+            error_message,
+        })
+    })())
+}
