@@ -133,6 +133,77 @@ const MIGRATIONS: &[Migration] = &[
             CREATE INDEX idx_scan_exclusions_enabled ON scan_exclusions(enabled);
         "#,
     },
+    Migration {
+        version: 7,
+        name: "create_hash_cache_and_analysis_indexes",
+        sql: r#"
+            CREATE TABLE hash_cache (
+                path TEXT NOT NULL,
+                algorithm TEXT NOT NULL CHECK (algorithm IN ('blake3')),
+                size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+                modified_at TEXT,
+                file_identity TEXT,
+                content_hash TEXT NOT NULL,
+                cached_at TEXT NOT NULL,
+                PRIMARY KEY (path, algorithm)
+            );
+            CREATE INDEX idx_hash_cache_size_hash ON hash_cache(size_bytes, content_hash);
+            CREATE INDEX idx_file_entries_scan_type_size ON file_entries(scan_id, entry_type, size_bytes DESC);
+        "#,
+    },
+    Migration {
+        version: 8,
+        name: "expand_cleanup_journal_and_quarantine_roots",
+        sql: r#"
+            CREATE TABLE cleanup_records_v8 (
+                id TEXT PRIMARY KEY NOT NULL,
+                file_entry_id TEXT REFERENCES file_entries(id) ON DELETE SET NULL,
+                original_path TEXT NOT NULL,
+                destination_path TEXT,
+                size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+                modified_at TEXT,
+                file_identity TEXT,
+                volume_root TEXT,
+                operation_type TEXT NOT NULL CHECK (operation_type IN ('move_to_quarantine', 'move_to_trash', 'permanent_delete')),
+                status TEXT NOT NULL CHECK (status IN ('pending', 'previewed', 'validating', 'executing', 'completed', 'failed', 'interrupted', 'restoring', 'restored', 'requires_attention')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT,
+                error_message TEXT,
+                recovery_note TEXT
+            );
+
+            INSERT INTO cleanup_records_v8 (
+                id, file_entry_id, original_path, destination_path, size_bytes,
+                modified_at, file_identity, volume_root, operation_type, status,
+                created_at, updated_at, completed_at, error_message, recovery_note
+            )
+            SELECT
+                id, file_entry_id, original_path, destination_path, size_bytes,
+                NULL, NULL, NULL, operation_type, status,
+                created_at, COALESCE(completed_at, created_at), completed_at, error_message, NULL
+            FROM cleanup_records;
+
+            DROP TABLE cleanup_records;
+            ALTER TABLE cleanup_records_v8 RENAME TO cleanup_records;
+
+            CREATE INDEX idx_cleanup_records_status ON cleanup_records(status);
+            CREATE INDEX idx_cleanup_records_created_at ON cleanup_records(created_at DESC);
+
+            CREATE TABLE quarantine_roots (
+                volume_root TEXT PRIMARY KEY NOT NULL,
+                quarantine_dir TEXT NOT NULL,
+                approved_at TEXT NOT NULL
+            );
+        "#,
+    },
+    Migration {
+        version: 9,
+        name: "add_restore_target_path_to_cleanup_records",
+        sql: r#"
+            ALTER TABLE cleanup_records ADD COLUMN restore_target_path TEXT;
+        "#,
+    },
 ];
 
 /// Apply any pending versioned migrations inside transactions.
@@ -203,4 +274,4 @@ pub fn current_schema_version(conn: &Connection) -> DbResult<u32> {
 }
 
 /// Highest migration version defined in code.
-pub const LATEST_SCHEMA_VERSION: u32 = 6;
+pub const LATEST_SCHEMA_VERSION: u32 = 9;

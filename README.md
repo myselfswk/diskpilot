@@ -10,16 +10,15 @@ DiskPilot is a privacy-focused, open-source desktop storage management applicati
 
 ## Current Development Status
 
-**Phase 3: Safe Filesystem Scanner & Volume Detection (Implemented)**
+**Phase 6: Desktop UI Completion, UX & Visual Polish (Implemented)**
 
 ### Implemented
 - **Phase 1**: Modular Rust architecture, OS-specific directories (`directories`), safe JSON config with explicit recovery, `tracing` diagnostics, and functional `eframe`/`egui` desktop shell with live System / Light / Dark themes
-- **Phase 2**: Pure Rust domain models (`ScanSession`, `FileEntry`, `DuplicateGroup`, `CleanupRecord`, `ApplicationSettings`, `ScanExclusion`), bundled SQLite (`rusqlite`) with WAL mode, foreign keys, versioned schema migrations (v1–v6), and typed repositories
-- **Phase 3**: Cross-platform mounted volume detection (`sysinfo`), bounded/cancellable read-only `walkdir` scanner, metadata collection without following symlinks by default, batched SQLite persistence, and interactive Disk Analyzer UI with folder picker, live progress, cancellation, and scan history
-
-### Planned (Not Yet Implemented)
-- **Phase 4**: Directory size analysis, interactive treemap, parallel `blake3` duplicate detection (`rayon`), and file discovery (large, old, temporary, empty directories, broken symlinks)
-- **Phase 5**: Dry-run cleanup preview, OS trash (`trash`), recoverable quarantine, and conflict-checked file restoration
+- **Phase 2**: Pure Rust domain models (`ScanSession`, `FileEntry`, `DuplicateGroup`, `CleanupRecord`, `ApplicationSettings`, `ScanExclusion`), bundled SQLite (`rusqlite`) with WAL mode, foreign keys, versioned schema migrations (v1–v9), and typed repositories
+- **Phase 3**: Cross-platform mounted volume detection (`sysinfo`), bounded/cancellable read-only `walkdir` scanner, metadata collection without following symlinks by default, batched SQLite persistence, and live progress/cancellation
+- **Phase 4**: Read-only storage analysis (recursive directory sizes, file-type & extension distributions, interactive treemap), exact duplicate detection (size pre-filtering, metadata verification, SQLite hash cache, bounded parallel streaming BLAKE3 hashing, cancellation), and file discovery (large, old, temporary, empty directories, broken symlinks)
+- **Phase 5 & 5.1**: Safe cleanup review & live-validated dry-run preview, same-filesystem atomic exclusive-rename quarantine (`MoveFileExW` / `renamex_np` / `renameat2`), OS Trash integration (`trash`), conflict-checked restoration, Windows volume/identity/reparse-point safety, and idempotent startup crash recovery journal
+- **Phase 6**: Full desktop shell (`1280×800` default, top search/theme toolbar, resizable sidebar, bottom task status bar), Dashboard, Disks & Volumes, Scanner & Nested Treemap, Indexed File Explorer, Duplicates, File Discovery, Cleanup Center, Quarantine & History, Settings, and keyboard shortcuts (`Ctrl+1..9`, `Ctrl+F`, `F5`, `Esc`)
 
 ## Technology Stack
 

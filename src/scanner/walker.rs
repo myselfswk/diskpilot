@@ -89,7 +89,7 @@ fn is_hidden_dir_entry(entry: &DirEntry, name: &str) -> bool {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
+        use walkdir::os::windows::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
         if let Ok(meta) = entry.metadata() {
             return meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;

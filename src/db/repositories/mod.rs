@@ -2,6 +2,7 @@ pub mod cleanup;
 pub mod duplicates;
 pub mod exclusions;
 pub mod files;
+pub mod hash_cache;
 pub mod scans;
 pub mod settings;
 

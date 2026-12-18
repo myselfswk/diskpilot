@@ -1,8 +1,12 @@
 use diskpilot::app::DiskPilotApp;
+use diskpilot::cleanup::recover_interrupted_operations;
 use diskpilot::config::{ConfigLoadOutcome, load_config};
-use diskpilot::core::state::AppState;
+use diskpilot::core::events::StatusLevel;
+use diskpilot::core::state::{AppState, StatusBanner};
 use diskpilot::db::Database;
-use diskpilot::db::repositories::{scans as scans_repo, settings as settings_repo};
+use diskpilot::db::repositories::{
+    cleanup as cleanup_repo, scans as scans_repo, settings as settings_repo,
+};
 use diskpilot::domain::settings::ApplicationSettings;
 use diskpilot::platform::PlatformInfo;
 use diskpilot::utils::init_logging;
@@ -81,7 +85,7 @@ fn main() -> eframe::Result<()> {
         ),
     };
 
-    let state = AppState::new(
+    let mut state = AppState::new(
         platform,
         config_path,
         outcome,
@@ -91,11 +95,40 @@ fn main() -> eframe::Result<()> {
         recent_scans,
     );
 
+    if let Some(db) = &state.db
+        && let Ok(guard) = db.lock()
+    {
+        match recover_interrupted_operations(&guard) {
+            Ok(report) => {
+                if report.inspected_count > 0 {
+                    tracing::warn!(
+                        inspected = report.inspected_count,
+                        "Reconciled interrupted cleanup/restoration operations on startup"
+                    );
+                    state.status_banner = Some(StatusBanner {
+                        level: StatusLevel::Warning,
+                        message: format!(
+                            "Startup recovery reconciled {} interrupted cleanup/restoration operation(s). Check Cleanup History.",
+                            report.inspected_count
+                        ),
+                    });
+                }
+                state.startup_recovery = Some(report);
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "Startup cleanup journal recovery failed");
+            }
+        }
+        state.quarantine_roots = cleanup_repo::list_quarantine_roots(&guard).unwrap_or_default();
+        state.quarantined_records = cleanup_repo::list_quarantined(&guard, 200).unwrap_or_default();
+        state.cleanup_history = cleanup_repo::list_history(&guard, 200, 0).unwrap_or_default();
+    }
+
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("DiskPilot")
-            .with_inner_size([1040.0, 680.0])
-            .with_min_inner_size([760.0, 520.0]),
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([900.0, 620.0]),
         ..Default::default()
     };
 

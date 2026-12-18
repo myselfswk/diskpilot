@@ -170,12 +170,18 @@ fn duplicate_groups_and_cleanup_history_integrity() {
         file_entry_id: Some(f1.id),
         original_path: f1.path.clone(),
         destination_path: Some(PathBuf::from("/tmp/quarantine/one.bin")),
+        restore_target_path: None,
         size_bytes: 512,
+        modified_at: None,
+        file_identity: None,
+        volume_root: Some(PathBuf::from("/tmp")),
         operation_type: CleanupOperationType::MoveToQuarantine,
         status: CleanupStatus::Completed,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         completed_at: Some(Utc::now()),
         error_message: None,
+        recovery_note: None,
     };
     cleanup::create(&db, &record).expect("create cleanup record");
     assert_eq!(cleanup::list_recoverable(&db, 10).unwrap().len(), 1);
@@ -257,4 +263,43 @@ fn settings_and_exclusions_persist_across_reopen() {
         assert_eq!(restored.theme, ThemePreference::System);
         assert!(!restored.follow_symlinks);
     }
+}
+
+#[test]
+fn recovery_handles_legacy_records_without_restore_target_path() {
+    let dir = TempDir::new().expect("temp dir");
+    let db_path = dir.path().join("legacy_recovery.db");
+    let db = Database::open(&db_path).expect("open db");
+
+    let orig = dir.path().join("legacy_restored.txt");
+    let qpath = dir.path().join("legacy_q.txt");
+    std::fs::write(&orig, b"data").unwrap();
+
+    let now = Utc::now();
+    let rec = CleanupRecord {
+        id: Uuid::new_v4(),
+        file_entry_id: None,
+        original_path: orig,
+        destination_path: Some(qpath),
+        restore_target_path: None,
+        size_bytes: 4,
+        modified_at: None,
+        file_identity: None,
+        volume_root: None,
+        operation_type: CleanupOperationType::MoveToQuarantine,
+        status: CleanupStatus::Restoring,
+        created_at: now,
+        updated_at: now,
+        completed_at: None,
+        error_message: None,
+        recovery_note: None,
+    };
+    cleanup::create(&db, &rec).unwrap();
+
+    let report = diskpilot::cleanup::recover_interrupted_operations(&db).unwrap();
+    assert_eq!(report.inspected_count, 1);
+    assert_eq!(
+        cleanup::get_by_id(&db, rec.id).unwrap().unwrap().status,
+        CleanupStatus::Restored
+    );
 }

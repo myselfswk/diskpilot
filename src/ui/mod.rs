@@ -1,3 +1,13 @@
+pub mod analysis_view;
+pub mod cleanup_view;
+pub mod components;
 pub mod dashboard;
+pub mod discovery_view;
+pub mod disks_view;
+pub mod duplicates_view;
+pub mod explorer_view;
+pub mod icons;
+pub mod settings_view;
+pub mod shell;
 pub mod sidebar;
 pub mod theme;

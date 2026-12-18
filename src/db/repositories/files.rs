@@ -200,6 +200,91 @@ pub fn delete_by_scan(db: &Database, scan_id: Uuid) -> DbResult<usize> {
     Ok(affected)
 }
 
+/// Load all indexed entries for a scan session ordered by path.
+pub fn list_all_by_scan(db: &Database, scan_id: Uuid) -> DbResult<Vec<FileEntry>> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached(
+            r#"
+            SELECT id, scan_id, path, file_name, extension, size_bytes,
+                   entry_type, created_at, modified_at, accessed_at,
+                   content_hash, is_hidden, is_symlink
+            FROM file_entries
+            WHERE scan_id = ?1
+            ORDER BY path ASC
+            "#,
+        )
+        .map_err(map_sqlite_err)?;
+
+    let rows = stmt
+        .query_map([scan_id.to_string()], row_to_file_entry)
+        .map_err(map_sqlite_err)?;
+
+    collect_rows(rows)
+}
+
+/// Load regular files for a scan session whose size is at least `min_size_bytes`, ordered by size descending.
+pub fn list_regular_files_by_scan(
+    db: &Database,
+    scan_id: Uuid,
+    min_size_bytes: u64,
+) -> DbResult<Vec<FileEntry>> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached(
+            r#"
+            SELECT id, scan_id, path, file_name, extension, size_bytes,
+                   entry_type, created_at, modified_at, accessed_at,
+                   content_hash, is_hidden, is_symlink
+            FROM file_entries
+            WHERE scan_id = ?1
+              AND entry_type = 'regular_file'
+              AND size_bytes >= ?2
+            ORDER BY size_bytes DESC, path ASC
+            "#,
+        )
+        .map_err(map_sqlite_err)?;
+
+    let rows = stmt
+        .query_map(
+            params![
+                scan_id.to_string(),
+                to_sql_i64(min_size_bytes, "min_size_bytes")?
+            ],
+            row_to_file_entry,
+        )
+        .map_err(map_sqlite_err)?;
+
+    collect_rows(rows)
+}
+
+/// Persist computed `content_hash` values for a batch of file entry IDs in a single transaction.
+pub fn update_content_hashes_batch(db: &mut Database, updates: &[(Uuid, String)]) -> DbResult<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+
+    let tx = db
+        .conn_mut()
+        .transaction()
+        .map_err(|err| DbError::Transaction(err.to_string()))?;
+
+    {
+        let mut stmt = tx
+            .prepare_cached("UPDATE file_entries SET content_hash = ?2 WHERE id = ?1")
+            .map_err(map_sqlite_err)?;
+
+        for (id, hash) in updates {
+            stmt.execute(params![id.to_string(), hash])
+                .map_err(map_sqlite_err)?;
+        }
+    }
+
+    tx.commit()
+        .map_err(|err| DbError::Transaction(err.to_string()))?;
+    Ok(())
+}
+
 fn collect_rows<'a, I>(rows: I) -> DbResult<Vec<FileEntry>>
 where
     I: Iterator<Item = rusqlite::Result<DbResult<FileEntry>>> + 'a,
