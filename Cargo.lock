@@ -802,6 +802,7 @@ dependencies = [
  "chrono",
  "directories",
  "eframe",
+ "libc",
  "notify",
  "open",
  "rayon",

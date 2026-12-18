@@ -122,12 +122,18 @@ fn exclusion_and_duplicate_and_cleanup_validation() {
         file_entry_id: None,
         original_path: PathBuf::new(),
         destination_path: None,
+        restore_target_path: None,
         size_bytes: 0,
+        modified_at: None,
+        file_identity: None,
+        volume_root: None,
         operation_type: CleanupOperationType::MoveToQuarantine,
         status: CleanupStatus::Pending,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         completed_at: None,
         error_message: None,
+        recovery_note: None,
     };
     assert!(bad_cleanup.validate().is_err());
 }

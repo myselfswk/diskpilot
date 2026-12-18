@@ -1,11 +1,19 @@
 use bytesize::ByteSize;
 use eframe::egui;
 
-use crate::config::ThemePreference;
 use crate::core::events::{AppCommand, StatusLevel};
 use crate::core::state::{AppState, NavSection};
-use crate::domain::SUBSYSTEM_STATUS;
 use crate::domain::scan::ScanStatus;
+use crate::ui::analysis_view::render_analysis_results;
+use crate::ui::cleanup_view::{render_cleanup_center, render_quarantine_and_history};
+use crate::ui::components::{
+    card, card_with_border, empty_state, metric_card, primary_button, section_header, storage_bar,
+};
+use crate::ui::discovery_view::render_file_discovery;
+use crate::ui::disks_view::{render_disks_view, volume_presentation};
+use crate::ui::duplicates_view::render_duplicate_finder;
+use crate::ui::explorer_view::render_file_explorer;
+use crate::ui::settings_view::render_settings_view;
 use crate::ui::theme::Palette;
 
 /// Render the active page inside the main content area.
@@ -17,25 +25,18 @@ pub fn render_main_content(
 ) -> Option<AppCommand> {
     let mut command = None;
 
-    ui.heading(state.active_section.label());
-    ui.label(egui::RichText::new(state.active_section.subtitle()).color(palette.muted_text));
-    ui.add_space(10.0);
-    ui.separator();
-    ui.add_space(10.0);
-
     // Explicit config load error banner (never silent-overwrites corrupt config)
     if let Some(err_msg) = &state.config_load_error {
-        render_card(ui, palette, palette.error, |ui| {
+        card_with_border(ui, palette, palette.error, |ui| {
             ui.label(
-                egui::RichText::new("Configuration Load Failed")
+                egui::RichText::new("[ERR] Configuration Load Failed")
                     .strong()
                     .color(palette.error),
             );
             ui.label(err_msg);
             ui.label(
                 egui::RichText::new(
-                    "Your existing configuration file was preserved untouched. \
-                     You can back it up and reset to safe defaults below.",
+                    "Your existing configuration file was preserved untouched. You can back it up and reset to safe defaults.",
                 )
                 .small()
                 .color(palette.muted_text),
@@ -51,19 +52,18 @@ pub fn render_main_content(
         ui.add_space(10.0);
     }
 
-    // Explicit database initialization error banner (never silently replaces a corrupt DB)
+    // Explicit database initialization error banner
     if let Some(err_msg) = &state.db_init_error {
-        render_card(ui, palette, palette.error, |ui| {
+        card_with_border(ui, palette, palette.error, |ui| {
             ui.label(
-                egui::RichText::new("Local Database Initialization Failed")
+                egui::RichText::new("[ERR] Local Database Initialization Failed")
                     .strong()
                     .color(palette.error),
             );
             ui.label(err_msg);
             ui.label(
                 egui::RichText::new(
-                    "Any existing database file was preserved untouched. \
-                     Persistence features are unavailable until the issue is resolved.",
+                    "Any existing database file was preserved untouched. Persistence is unavailable until resolved.",
                 )
                 .small()
                 .color(palette.muted_text),
@@ -74,15 +74,15 @@ pub fn render_main_content(
 
     // Transient status feedback banner
     if let Some(banner) = &state.status_banner {
-        let accent = match banner.level {
-            StatusLevel::Info => palette.accent,
-            StatusLevel::Success => palette.success,
-            StatusLevel::Warning => palette.warning,
-            StatusLevel::Error => palette.error,
+        let (accent, prefix) = match banner.level {
+            StatusLevel::Info => (palette.info, "[INFO]"),
+            StatusLevel::Success => (palette.success, "[OK]"),
+            StatusLevel::Warning => (palette.warning, "[WARN]"),
+            StatusLevel::Error => (palette.error, "[ERR]"),
         };
-        render_card(ui, palette, accent, |ui| {
+        card_with_border(ui, palette, accent, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&banner.message).color(accent));
+                ui.label(egui::RichText::new(format!("{prefix} {}", banner.message)).color(accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Dismiss").clicked() {
                         command = Some(AppCommand::DismissStatus);
@@ -93,113 +93,487 @@ pub fn render_main_content(
         ui.add_space(10.0);
     }
 
-    egui::ScrollArea::vertical().show(ui, |ui| match state.active_section {
-        NavSection::Overview => render_overview(ui, state, palette),
-        NavSection::DiskAnalyzer => {
-            if let Some(cmd) = render_disk_analyzer(ui, state, palette) {
-                command = Some(cmd);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| match state.active_section {
+            NavSection::Dashboard => {
+                if let Some(cmd) = render_dashboard(ui, state, palette) {
+                    command = Some(cmd);
+                }
             }
-        }
-        NavSection::DuplicateFinder => render_planned_page(
-            ui,
-            palette,
-            "Duplicate Finder",
-            "Phase 4",
-            "Exact duplicate detection using size pre-filtering and parallel BLAKE3 hashing will appear here.",
-        ),
-        NavSection::CleanupCenter => render_planned_page(
-            ui,
-            palette,
-            "Cleanup Center",
-            "Phase 5",
-            "Dry-run cleanup previews, OS trash integration, recoverable quarantine, and file restoration will appear here.",
-        ),
-        NavSection::Settings => {
-            if let Some(cmd) = render_settings(ui, state, new_pattern_buf, palette) {
-                command = Some(cmd);
+            NavSection::Disks => {
+                if let Some(cmd) = render_disks_view(ui, state, palette) {
+                    command = Some(cmd);
+                }
             }
-        }
-    });
+            NavSection::DiskAnalyzer => {
+                if let Some(cmd) = render_disk_analyzer(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::FileExplorer => {
+                if let Some(cmd) = render_file_explorer(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::DuplicateFinder => {
+                if let Some(cmd) = render_duplicate_finder(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::FileDiscovery => {
+                if let Some(cmd) = render_file_discovery(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::CleanupCenter => {
+                if let Some(cmd) = render_cleanup_center(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::QuarantineHistory => {
+                if let Some(cmd) = render_quarantine_and_history(ui, state, palette) {
+                    command = Some(cmd);
+                }
+            }
+            NavSection::Settings => {
+                if let Some(cmd) = render_settings_view(ui, state, new_pattern_buf, palette) {
+                    command = Some(cmd);
+                }
+            }
+        });
 
     command
 }
 
-fn render_overview(ui: &mut egui::Ui, state: &AppState, palette: &Palette) {
-    render_card(ui, palette, palette.accent, |ui| {
-        ui.label(egui::RichText::new("Environment & Privacy Status").strong());
-        ui.add_space(4.0);
-        egui::Grid::new("overview_env_grid")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(egui::RichText::new("Platform").color(palette.muted_text));
-                ui.label(format!(
-                    "{} ({})",
-                    state.platform.kind.display_name(),
-                    state.platform.arch
-                ));
-                ui.end_row();
+fn render_dashboard(ui: &mut egui::Ui, state: &AppState, palette: &Palette) -> Option<AppCommand> {
+    let mut command = None;
 
-                ui.label(egui::RichText::new("Mode").color(palette.muted_text));
-                ui.label("Local-first, offline-first (no telemetry, no network calls)");
-                ui.end_row();
-
-                ui.label(egui::RichText::new("Active Theme").color(palette.muted_text));
-                ui.label(state.config.theme.label());
-                ui.end_row();
-
-                ui.label(egui::RichText::new("Config File").color(palette.muted_text));
-                let cfg_label = state
-                    .config_path
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Unavailable".to_owned());
-                ui.label(cfg_label);
-                ui.end_row();
-
-                ui.label(egui::RichText::new("Local Database").color(palette.muted_text));
-                let db_label = match (&state.db, state.db_schema_version, &state.db_path) {
-                    (Some(_), Some(ver), Some(path)) => {
-                        format!("Ready (schema v{ver}) at {}", path.display())
-                    }
-                    (Some(_), None, Some(path)) => format!("Ready at {}", path.display()),
-                    _ => "Unavailable (see diagnostic banner)".to_owned(),
-                };
-                ui.label(db_label);
-                ui.end_row();
-            });
+    // Compact desktop header + action row (wraps cleanly at narrow widths)
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new("Storage Overview")
+                .size(16.0)
+                .strong()
+                .color(palette.text_primary),
+        );
+        ui.separator();
+        if ui.button("Refresh Volumes").clicked() {
+            command = Some(AppCommand::RefreshVolumes);
+        }
+        if primary_button(ui, palette, "New Scan").clicked() {
+            command = Some(AppCommand::Navigate(NavSection::DiskAnalyzer));
+        }
     });
-
-    ui.add_space(12.0);
-    ui.label(egui::RichText::new("Subsystem Readiness").strong());
     ui.add_space(6.0);
 
-    for module in SUBSYSTEM_STATUS {
-        let border = if module.ready {
-            palette.success
-        } else {
-            palette.card_border
-        };
-        render_card(ui, palette, border, |ui| {
+    // 1. Compact physical storage summary strip
+    let mut total_cap = 0u64;
+    let mut total_avail = 0u64;
+    let mut known_vols = 0usize;
+    for vol in &state.volumes {
+        if let (Some(t), Some(a)) = (vol.total_bytes, vol.available_bytes) {
+            total_cap = total_cap.saturating_add(t);
+            total_avail = total_avail.saturating_add(a);
+            known_vols += 1;
+        }
+    }
+    let total_used = total_cap.saturating_sub(total_avail);
+    let cap_str = if known_vols > 0 {
+        ByteSize(total_cap).to_string()
+    } else {
+        "Unavailable".to_owned()
+    };
+    let used_str = if known_vols > 0 {
+        ByteSize(total_used).to_string()
+    } else {
+        "Unavailable".to_owned()
+    };
+    let avail_str = if known_vols > 0 {
+        ByteSize(total_avail).to_string()
+    } else {
+        "Unavailable".to_owned()
+    };
+
+    egui::Frame::new()
+        .fill(palette.card_bg)
+        .stroke(egui::Stroke::new(1.0, palette.card_border))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let items = [
+                    ("Total Capacity", cap_str.as_str(), palette.accent),
+                    ("Used", used_str.as_str(), palette.warning),
+                    ("Free", avail_str.as_str(), palette.success),
+                ];
+                for (label, value, color) in items {
+                    ui.label(
+                        egui::RichText::new(format!("{label}:"))
+                            .small()
+                            .color(palette.muted_text),
+                    );
+                    ui.label(egui::RichText::new(value).small().strong().color(color));
+                    ui.separator();
+                }
+                ui.label(
+                    egui::RichText::new("Volumes:")
+                        .small()
+                        .color(palette.muted_text),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} ({known_vols} reporting)",
+                        state.volumes.len()
+                    ))
+                    .small()
+                    .strong()
+                    .color(palette.text_primary),
+                );
+            });
+        });
+
+    ui.add_space(10.0);
+
+    // 2. Compact Mounted Volumes table
+    ui.horizontal(|ui| {
+        section_header(ui, palette, "Mounted Volumes", None);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("View All Disks").clicked() {
+                command = Some(AppCommand::Navigate(NavSection::Disks));
+            }
+        });
+    });
+    ui.add_space(4.0);
+
+    if state.volumes.is_empty() {
+        let _ = empty_state(
+            ui,
+            palette,
+            "No Mounted Volumes Reported",
+            "Click Refresh Volumes or choose a specific folder in Scanner & Treemap.",
+            None,
+        );
+    } else {
+        let is_scanning = state.active_scan.is_some();
+        egui::Frame::new()
+            .fill(palette.card_bg)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("dash_volumes_hscroll")
+                    .show(ui, |ui| {
+                        egui::Grid::new("dash_volumes_table")
+                            .num_columns(7)
+                            .striped(true)
+                            .spacing([12.0, 6.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "Volume",
+                                    "Mount",
+                                    "FS / Type",
+                                    "Used",
+                                    "Free",
+                                    "Usage",
+                                    "Action",
+                                ] {
+                                    ui.label(
+                                        egui::RichText::new(h)
+                                            .small()
+                                            .strong()
+                                            .color(palette.muted_text),
+                                    );
+                                }
+                                ui.end_row();
+
+                                for vol in state.volumes.iter().take(8) {
+                                    let pres = volume_presentation(vol);
+                                    let is_selected =
+                                        state.selected_scan_root.as_ref() == Some(&vol.mount_point);
+
+                                    ui.label(
+                                        egui::RichText::new(&pres.title)
+                                            .small()
+                                            .strong()
+                                            .color(palette.text_primary),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(&pres.mount_label)
+                                            .small()
+                                            .monospace()
+                                            .color(palette.muted_text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} • {}",
+                                            pres.fs_label, pres.kind_label
+                                        ))
+                                        .small()
+                                        .color(palette.muted_text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            pres.used_bytes
+                                                .map(|b| ByteSize(b).to_string())
+                                                .unwrap_or_else(|| "—".to_owned()),
+                                        )
+                                        .small(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            pres.available_bytes
+                                                .map(|b| ByteSize(b).to_string())
+                                                .unwrap_or_else(|| "—".to_owned()),
+                                        )
+                                        .small(),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        let frac = pres.usage_fraction.unwrap_or(0.0);
+                                        let bar_color = if frac > 0.85 {
+                                            palette.error
+                                        } else if frac > 0.70 {
+                                            palette.warning
+                                        } else {
+                                            palette.accent
+                                        };
+                                        ui.allocate_ui(egui::vec2(72.0, 10.0), |ui| {
+                                            storage_bar(ui, palette, frac, bar_color);
+                                        });
+                                        if let Some(f) = pres.usage_fraction {
+                                            ui.label(
+                                                egui::RichText::new(format!("{:.0}%", f * 100.0))
+                                                    .small()
+                                                    .color(palette.muted_text),
+                                            );
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        let scan_btn = ui.add_enabled(
+                                            !is_scanning,
+                                            egui::Button::new(if is_selected {
+                                                "Target"
+                                            } else {
+                                                "Scan"
+                                            })
+                                            .small(),
+                                        );
+                                        if scan_btn.clicked() {
+                                            command = Some(AppCommand::SetScanRoot(
+                                                vol.mount_point.clone(),
+                                            ));
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+    }
+
+    ui.add_space(10.0);
+
+    // 3. Scan Activity & Discovery Summary (responsive 2-col or 1-col)
+    let render_scan_box = |ui: &mut egui::Ui, cmd: &mut Option<AppCommand>| {
+        card(ui, palette, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(module.name).strong());
+                section_header(ui, palette, "Recent Scan Activity", None);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (badge, color) = if module.ready {
-                        ("Ready", palette.success)
-                    } else {
-                        (module.phase, palette.muted_text)
-                    };
-                    ui.label(egui::RichText::new(badge).small().color(color));
+                    if ui.small_button("Open Scanner").clicked() {
+                        *cmd = Some(AppCommand::Navigate(NavSection::DiskAnalyzer));
+                    }
                 });
             });
-            ui.label(
-                egui::RichText::new(module.summary)
-                    .small()
-                    .color(palette.muted_text),
-            );
+            ui.add_space(6.0);
+
+            if let Some(scan) = state.recent_scans.first() {
+                let duration_text = scan
+                    .completed_at
+                    .map(|end| format!("{}s", (end - scan.started_at).num_seconds().max(0)))
+                    .unwrap_or_else(|| "In progress".to_owned());
+
+                egui::Grid::new("dash_scan_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Root Path")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(scan.root_path.display().to_string())
+                                .small()
+                                .monospace(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Status")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(egui::RichText::new(scan.status.as_str()).small());
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Duration")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(egui::RichText::new(duration_text).small());
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Indexed Files / Dirs")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} / {}",
+                                scan.files_processed, scan.directories_processed
+                            ))
+                            .small(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Indexed Bytes")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(ByteSize(scan.total_bytes).to_string()).small(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Errors")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(egui::RichText::new(scan.error_count.to_string()).small());
+                        ui.end_row();
+                    });
+            } else if empty_state(
+                ui,
+                palette,
+                "No Scans Yet",
+                "Run your first read-only scan to index files and discover duplicates.",
+                Some("Start First Scan"),
+            ) {
+                *cmd = Some(AppCommand::Navigate(NavSection::DiskAnalyzer));
+            }
         });
-        ui.add_space(6.0);
+    };
+
+    let render_discovery_box = |ui: &mut egui::Ui, cmd: &mut Option<AppCommand>| {
+        card(ui, palette, |ui| {
+            ui.horizontal(|ui| {
+                section_header(ui, palette, "Discovery & Duplicates", None);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Open Discovery").clicked() {
+                        *cmd = Some(AppCommand::Navigate(NavSection::FileDiscovery));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            egui::Grid::new("dash_disc_grid")
+                .num_columns(2)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Duplicate Groups")
+                            .small()
+                            .color(palette.muted_text),
+                    );
+                    if let Some(dups) = &state.duplicate_report {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} group(s) • {} theoretical",
+                                dups.groups.len(),
+                                ByteSize(dups.total_reclaimable_bytes)
+                            ))
+                            .small(),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Not run yet")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                    }
+                    ui.end_row();
+
+                    if let Some(disc) = &state.discovery_report {
+                        ui.label(
+                            egui::RichText::new("Large Files")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(egui::RichText::new(disc.large_files.len().to_string()).small());
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Old Files")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(disc.old_files.findings.len().to_string()).small(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Temporary Candidates")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(disc.temporary_files.len().to_string()).small(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Empty Directories")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new(disc.empty_directories.len().to_string()).small(),
+                        );
+                        ui.end_row();
+                        ui.label(
+                            egui::RichText::new("Broken Links")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(egui::RichText::new(disc.broken_links.len().to_string()).small());
+                        ui.end_row();
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Discovery Findings")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.label(
+                            egui::RichText::new("Available after first scan")
+                                .small()
+                                .color(palette.muted_text),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+    };
+
+    if ui.available_width() >= 640.0 {
+        ui.columns(2, |cols| {
+            render_scan_box(&mut cols[0], &mut command);
+            render_discovery_box(&mut cols[1], &mut command);
+        });
+    } else {
+        render_scan_box(ui, &mut command);
+        ui.add_space(8.0);
+        render_discovery_box(ui, &mut command);
     }
+
+    command
 }
 
 fn render_disk_analyzer(
@@ -210,72 +584,15 @@ fn render_disk_analyzer(
     let mut command = None;
     let is_scanning = state.active_scan.is_some();
 
-    // Mounted Volumes card
-    render_card(ui, palette, palette.card_border, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Mounted Storage Volumes").strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Refresh Volumes").clicked() {
-                    command = Some(AppCommand::RefreshVolumes);
-                }
-            });
-        });
-        ui.add_space(6.0);
-
-        if state.volumes.is_empty() {
-            ui.label(
-                egui::RichText::new("No mounted volumes reported by the OS.")
-                    .color(palette.muted_text),
-            );
-        } else {
-            egui::Grid::new("volumes_grid")
-                .num_columns(5)
-                .spacing([14.0, 6.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new("Mount Point").small().strong());
-                    ui.label(egui::RichText::new("Name").small().strong());
-                    ui.label(egui::RichText::new("Filesystem").small().strong());
-                    ui.label(egui::RichText::new("Free / Total").small().strong());
-                    ui.label(egui::RichText::new("Action").small().strong());
-                    ui.end_row();
-
-                    for vol in &state.volumes {
-                        ui.monospace(vol.mount_point.display().to_string());
-                        ui.label(vol.display_name.as_deref().unwrap_or("—"));
-                        ui.label(vol.filesystem_type.as_deref().unwrap_or("—"));
-
-                        let cap_text = match (vol.available_bytes, vol.total_bytes) {
-                            (Some(avail), Some(total)) => {
-                                format!("{} / {}", ByteSize(avail), ByteSize(total))
-                            }
-                            _ => "Unavailable".to_owned(),
-                        };
-                        ui.label(cap_text);
-
-                        let is_selected =
-                            state.selected_scan_root.as_ref() == Some(&vol.mount_point);
-                        if ui
-                            .add_enabled(
-                                !is_scanning,
-                                egui::Button::new(if is_selected { "Selected" } else { "Select" }),
-                            )
-                            .clicked()
-                        {
-                            command = Some(AppCommand::SetScanRoot(vol.mount_point.clone()));
-                        }
-                        ui.end_row();
-                    }
-                });
-        }
-    });
-
-    ui.add_space(10.0);
-
     // Scan Target & Controls card
-    render_card(ui, palette, palette.accent, |ui| {
-        ui.label(egui::RichText::new("Scan Scope & Controls").strong());
-        ui.add_space(6.0);
+    card_with_border(ui, palette, palette.accent, |ui| {
+        section_header(
+            ui,
+            palette,
+            "Scan Scope & Execution",
+            Some("Read-only traversal • Symlinks skipped by default"),
+        );
+        ui.add_space(8.0);
 
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Selected root:").color(palette.muted_text));
@@ -283,11 +600,11 @@ fn render_disk_analyzer(
                 .selected_scan_root
                 .as_ref()
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "None selected".to_owned());
+                .unwrap_or_else(|| "None selected — choose a folder or drive".to_owned());
             ui.monospace(root_text);
         });
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!is_scanning, egui::Button::new("Choose Folder..."))
@@ -296,7 +613,7 @@ fn render_disk_analyzer(
                 command = Some(AppCommand::BrowseScanRoot);
             }
 
-            ui.label("Max depth (optional):");
+            ui.label("Max depth:");
             ui.add_enabled(
                 !is_scanning,
                 egui::TextEdit::singleline(&mut state.max_scan_depth_input)
@@ -304,39 +621,27 @@ fn render_disk_analyzer(
                     .hint_text("All"),
             );
 
-            if is_scanning {
-                if ui.button("Cancel Scan").clicked() {
-                    command = Some(AppCommand::CancelScan);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if is_scanning {
+                    if ui.button("Cancel Scan (Esc)").clicked() {
+                        command = Some(AppCommand::CancelScan);
+                    }
+                } else if ui
+                    .add_enabled(
+                        state.selected_scan_root.is_some(),
+                        egui::Button::new(
+                            egui::RichText::new("Start Scan")
+                                .strong()
+                                .color(palette.accent_text),
+                        )
+                        .fill(palette.accent),
+                    )
+                    .clicked()
+                {
+                    command = Some(AppCommand::StartScan);
                 }
-            } else if ui
-                .add_enabled(
-                    state.selected_scan_root.is_some(),
-                    egui::Button::new("Start Scan"),
-                )
-                .clicked()
-            {
-                command = Some(AppCommand::StartScan);
-            }
+            });
         });
-
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "Read-only scan • Follow symlinks: {} • Include hidden: {}",
-                if state.settings.follow_symlinks {
-                    "Yes"
-                } else {
-                    "No"
-                },
-                if state.settings.include_hidden {
-                    "Yes"
-                } else {
-                    "No"
-                }
-            ))
-            .small()
-            .color(palette.muted_text),
-        );
     });
 
     ui.add_space(10.0);
@@ -350,7 +655,7 @@ fn render_disk_analyzer(
             ScanStatus::Failed => palette.error,
         };
 
-        render_card(ui, palette, border, |ui| {
+        card_with_border(ui, palette, border, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(format!("Scan Progress — {}", progress.status))
@@ -360,43 +665,61 @@ fn render_disk_analyzer(
                 if matches!(progress.status, ScanStatus::Pending | ScanStatus::Running) {
                     ui.spinner();
                 }
-            });
-            ui.add_space(6.0);
-
-            egui::Grid::new("scan_progress_grid")
-                .num_columns(2)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new("Files Processed").color(palette.muted_text));
-                    ui.label(progress.files_processed.to_string());
-                    ui.end_row();
-
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("Directories Processed").color(palette.muted_text),
+                        egui::RichText::new(format!("{:.1}s", progress.elapsed.as_secs_f64()))
+                            .small()
+                            .color(palette.muted_text),
                     );
-                    ui.label(progress.directories_processed.to_string());
-                    ui.end_row();
-
-                    ui.label(egui::RichText::new("Bytes Discovered").color(palette.muted_text));
-                    ui.label(ByteSize(progress.total_bytes).to_string());
-                    ui.end_row();
-
-                    ui.label(egui::RichText::new("Elapsed").color(palette.muted_text));
-                    ui.label(format!("{:.1}s", progress.elapsed.as_secs_f64()));
-                    ui.end_row();
-
-                    ui.label(egui::RichText::new("Recoverable Errors").color(palette.muted_text));
-                    ui.label(progress.errors_encountered.to_string());
-                    ui.end_row();
-
-                    if let Some(dir) = &progress.current_directory {
-                        ui.label(
-                            egui::RichText::new("Current Directory").color(palette.muted_text),
-                        );
-                        ui.monospace(dir.display().to_string());
-                        ui.end_row();
-                    }
                 });
+            });
+            ui.add_space(8.0);
+            ui.columns(4, |cols| {
+                metric_card(
+                    &mut cols[0],
+                    palette,
+                    "Files",
+                    &progress.files_processed.to_string(),
+                    "Indexed",
+                    palette.accent,
+                );
+                metric_card(
+                    &mut cols[1],
+                    palette,
+                    "Directories",
+                    &progress.directories_processed.to_string(),
+                    "Traversed",
+                    palette.info,
+                );
+                metric_card(
+                    &mut cols[2],
+                    palette,
+                    "Discovered Bytes",
+                    &ByteSize(progress.total_bytes).to_string(),
+                    "Regular files",
+                    palette.success,
+                );
+                metric_card(
+                    &mut cols[3],
+                    palette,
+                    "Errors",
+                    &progress.errors_encountered.to_string(),
+                    "Recoverable",
+                    palette.warning,
+                );
+            });
+
+            if let Some(dir) = &progress.current_directory {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Current:")
+                            .small()
+                            .color(palette.muted_text),
+                    );
+                    ui.monospace(dir.display().to_string());
+                });
+            }
 
             if !progress.recent_errors.is_empty() {
                 ui.add_space(6.0);
@@ -415,10 +738,22 @@ fn render_disk_analyzer(
         ui.add_space(10.0);
     }
 
+    // Analysis & Treemap
+    if let Some(cmd) = render_analysis_results(ui, state, palette) {
+        command = Some(cmd);
+    }
+
+    ui.add_space(12.0);
+
     // Recent Scans from SQLite
-    render_card(ui, palette, palette.card_border, |ui| {
-        ui.label(egui::RichText::new("Recent Scan Sessions (SQLite)").strong());
-        ui.add_space(6.0);
+    card(ui, palette, |ui| {
+        section_header(
+            ui,
+            palette,
+            "Recent Scan Sessions",
+            Some("Persisted in SQLite"),
+        );
+        ui.add_space(8.0);
         if state.recent_scans.is_empty() {
             ui.label(
                 egui::RichText::new(
@@ -428,8 +763,8 @@ fn render_disk_analyzer(
             );
         } else {
             egui::Grid::new("recent_scans_grid")
-                .num_columns(5)
-                .spacing([14.0, 6.0])
+                .num_columns(6)
+                .spacing([16.0, 6.0])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Root").small().strong());
@@ -437,6 +772,7 @@ fn render_disk_analyzer(
                     ui.label(egui::RichText::new("Files").small().strong());
                     ui.label(egui::RichText::new("Dirs").small().strong());
                     ui.label(egui::RichText::new("Bytes").small().strong());
+                    ui.label(egui::RichText::new("Action").small().strong());
                     ui.end_row();
 
                     for scan in &state.recent_scans {
@@ -445,6 +781,13 @@ fn render_disk_analyzer(
                         ui.label(scan.files_processed.to_string());
                         ui.label(scan.directories_processed.to_string());
                         ui.label(ByteSize(scan.total_bytes).to_string());
+                        let is_selected = state.selected_scan_id == Some(scan.id);
+                        if ui
+                            .small_button(if is_selected { "Active" } else { "Inspect" })
+                            .clicked()
+                        {
+                            command = Some(AppCommand::SelectScan(scan.id));
+                        }
                         ui.end_row();
                     }
                 });
@@ -452,155 +795,4 @@ fn render_disk_analyzer(
     });
 
     command
-}
-
-fn render_planned_page(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    title: &str,
-    phase: &str,
-    description: &str,
-) {
-    render_card(ui, palette, palette.card_border, |ui| {
-        ui.label(
-            egui::RichText::new(format!("{title} — Not Implemented Yet ({phase})"))
-                .strong()
-                .color(palette.warning),
-        );
-        ui.add_space(6.0);
-        ui.label(description);
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(
-                "DiskPilot does not display fabricated statistics or simulated scan results.",
-            )
-            .small()
-            .color(palette.muted_text),
-        );
-    });
-}
-
-fn render_settings(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    new_pattern_buf: &mut String,
-    palette: &Palette,
-) -> Option<AppCommand> {
-    let mut command = None;
-
-    render_card(ui, palette, palette.card_border, |ui| {
-        ui.label(egui::RichText::new("Appearance").strong());
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Theme preference:");
-            for pref in ThemePreference::ALL {
-                if ui
-                    .radio_value(&mut state.config.theme, pref, pref.label())
-                    .changed()
-                {
-                    command = Some(AppCommand::SetTheme(pref));
-                }
-            }
-        });
-    });
-
-    ui.add_space(10.0);
-
-    render_card(ui, palette, palette.card_border, |ui| {
-        ui.label(egui::RichText::new("Scan Safety & Exclusions").strong());
-        ui.add_space(6.0);
-        ui.checkbox(
-            &mut state.config.exclusions.include_hidden,
-            "Include hidden files and directories during scans",
-        );
-        ui.checkbox(
-            &mut state.config.enable_file_logging,
-            "Write diagnostic logs to OS log directory (takes effect on restart)",
-        );
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "Follow symbolic links: {} (disabled by default for filesystem safety)",
-                if state.config.exclusions.follow_symlinks {
-                    "Enabled"
-                } else {
-                    "Disabled"
-                }
-            ))
-            .small()
-            .color(palette.muted_text),
-        );
-
-        ui.add_space(8.0);
-        ui.label("Excluded name patterns:");
-        let mut remove_idx = None;
-        for (idx, pattern) in state.config.exclusions.excluded_patterns.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.monospace(pattern);
-                if ui.small_button("Remove").clicked() {
-                    remove_idx = Some(idx);
-                }
-            });
-        }
-        if let Some(idx) = remove_idx {
-            state.config.exclusions.excluded_patterns.remove(idx);
-        }
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(new_pattern_buf)
-                    .hint_text("Add pattern (e.g. .DS_Store)"),
-            );
-            if ui.button("Add").clicked() {
-                let trimmed = new_pattern_buf.trim();
-                if !trimmed.is_empty()
-                    && !state
-                        .config
-                        .exclusions
-                        .excluded_patterns
-                        .iter()
-                        .any(|p| p == trimmed)
-                {
-                    state
-                        .config
-                        .exclusions
-                        .excluded_patterns
-                        .push(trimmed.to_owned());
-                    new_pattern_buf.clear();
-                }
-            }
-        });
-    });
-
-    ui.add_space(10.0);
-
-    ui.horizontal(|ui| {
-        if ui.button("Save Settings").clicked() {
-            command = Some(AppCommand::SaveConfig);
-        }
-        if let Some(path) = &state.config_path {
-            ui.label(
-                egui::RichText::new(format!("Target: {}", path.display()))
-                    .small()
-                    .color(palette.muted_text),
-            );
-        }
-    });
-
-    command
-}
-
-fn render_card(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    border_color: egui::Color32,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
-    egui::Frame::NONE
-        .fill(palette.card_bg)
-        .stroke(egui::Stroke::new(1.0, border_color))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, add_contents);
 }

@@ -83,3 +83,45 @@ Implemented under `src/scanner/` and kept completely independent of `egui`:
 - `follow_symlinks` defaults to `false` in both `ExclusionConfig` and `ApplicationSettings`.
 - `ApplicationSettings::validate` rejects `PermanentDelete` as the default cleanup mode.
 - Malformed JSON configuration files and failing SQLite databases are never silently overwritten.
+
+## Phase 4: Analysis, Duplicate Detection & File Discovery
+
+All Phase 4 subsystems are strictly read-only and never modify, rename, move, or delete files.
+
+### Storage Analysis & Treemap (`src/analysis/`)
+- **Directory Size Aggregation (`directory_sizes.rs`)**: Performs a single bottom-up pass ordered by path depth over indexed `FileEntry` records, distinguishing `direct_bytes`/`direct_files` from `recursive_bytes`/`recursive_files` using integer-only `u64` arithmetic. Marks `is_complete = false` if the scan did not complete cleanly.
+- **Storage Statistics (`statistics.rs`) & File Types (`file_types.rs`)**: Computes total indexed bytes (explicitly distinct from physical volume capacity), integer average file size, largest files/directories, hidden-file stats, empty-directory counts, and conservative extension-based `FileCategory` distributions.
+- **Treemap Data Model (`treemap.rs`)**: Uses an arena-backed `Vec<TreemapNode>` (`TreemapTree`) to avoid recursive cloning, orders children deterministically (`total_bytes DESC, name ASC`), excludes zero-size nodes from visual area layout (`visual_children` / `layout_children`), and preserves exact underlying byte sizes.
+
+### Duplicate Detection Engine (`src/duplicates/`)
+- **Candidate Filtering (`candidate_filter.rs`)**: Filters `RegularFile` entries by minimum size, hidden flag, and optional scope prefix, grouping by `size_bytes` and discarding unique sizes before hashing.
+- **Streaming BLAKE3 & Bounded Parallelism (`hashing.rs`, `mod.rs`)**: Uses a bounded `rayon::ThreadPoolBuilder` (`max_concurrency` clamped `1..=64`) and streams files in 64 KiB chunks with `blake3::Hasher`, checking `CancellationToken` between chunks.
+- **Metadata Verification & Hash Caching (`verification.rs`, `hash_cache` table)**: Captures `FileSnapshot` (`size_bytes`, `modified_at`, and platform `file_identity` such as Unix `dev:ino`) before and after hashing. Files that change during hashing are flagged in `revalidation_required` and excluded from duplicate groups. On platforms where stable Rust cannot establish a unique file identity (e.g., Windows), `is_cache_valid` enforces conservative revalidation instead of trusting path + mtime alone.
+- **Grouping (`grouping.rs`)**: Groups verified `(file_size, content_hash)` pairs with `copies >= 2`, computes theoretical reclaimable bytes `(N - 1) * S`, and persists hashes (`file_entries.content_hash`, `hash_cache`) and `duplicate_groups` / `duplicate_group_members` in SQLite transactions (Migration v7).
+- **Progress & Cancellation (`progress.rs`)**: Exposes real-time counters (files evaluated, candidates, files hashed, cache hits, groups found, bytes processed, elapsed time, errors) without fabricated percentages.
+
+### File Discovery Engine (`src/discovery/`)
+- **Large Files (`large_files.rs`)**: Configurable byte threshold with extension/directory filters, deterministic sorting, and offset/limit pagination.
+- **Old Files (`old_files.rs`)**: Evaluates UTC `modified_at` age against configurable thresholds (30/90/180/365d presets or custom); files with missing timestamps are excluded and counted separately rather than assumed old.
+- **Temporary Files (`temporary_files.rs`)**: Conservative classification (`Strong`, `Possible`, `UserDefined`) with explicit reasoning while skipping protected OS system directories.
+- **Empty Directories (`empty_directories.rs`)**: Identifies directories with zero direct files and zero child directories, annotated with scan completeness.
+- **Broken Symbolic Links (`broken_links.rs`)**: Inspects indexed symlinks via `fs::read_link` + single-step `fs::metadata` without recursive traversal, distinguishing missing targets from permission-denied or loop errors.
+
+## Phase 5: Safe Cleanup, Quarantine & Restoration (`src/cleanup/`)
+
+- **Live Validation & Dry-Run Preview (`validation.rs`, `preview.rs`)**: Inspects live `fs::symlink_metadata` before preview and again immediately before execution. Rejects symbolic links, directories, missing files, and files whose size or `modified_at` changed since indexing.
+- **Same-Filesystem Quarantine (`quarantine.rs`, `quarantine_roots` table)**: Requires a user-approved quarantine directory on the same filesystem/volume as the source file (`same_filesystem` via Unix `dev()` or Windows volume/mount-point matching). Uses atomic `fs::rename` with unique `<operation_id>_<filename>` names, zero-overwrite checks, and post-move verification. Cross-filesystem quarantine is explicitly rejected without copy-and-delete fallback.
+- **OS Trash (`trash.rs`, `HostPlatform::move_to_trash`)**: Integrates `trash::delete` for explicitly selected files, never silently falls back to permanent deletion, and clearly distinguishes OS-managed trash from DiskPilot-managed quarantine.
+- **Operation Journal & Crash Recovery (`journal.rs`, `recovery.rs`, Migration v8)**: Persists `Validating` → `Executing` → `Completed`/`Failed` (and `Restoring` → `Restored`) in `cleanup_records`. On startup (`main.rs`), `recover_interrupted_operations` idempotently reconciles intermediate states by inspecting original and quarantine paths without deleting or overwriting anything.
+- **Restoration (`restore.rs`)**: Revalidates quarantined files, checks parent directory accessibility and same-filesystem constraints, prevents overwrites, and offers `OriginalPath`, `AutoNonConflicting` (`stem (restored N).ext`), and `CustomPath` modes.
+- **Deferred**: Permanent deletion is intentionally deferred and disabled in Phase 5.
+
+## Phase 6: Desktop UI Architecture (`src/ui/`, `src/app.rs`)
+
+- **Shell Layout**: Desktop menu bar (`File`, `View`, `Scan`, `Tools`, `Help`), screen-aware contextual toolbar (with responsive `More` overflow menu at narrow widths and interactive Explorer breadcrumbs), resizable/collapsible navigation pane, shared right-hand Details Inspector (`Panel::right`, hidden by default until toggled), command palette (`Ctrl+K`), and bottom status bar.
+- **Three-Pane File Explorer (`src/ui/explorer_view.rs`)**:
+  - **Left Pane (Folder Tree)**: Uses a cached `ExplorerTreeIndex` built once per scan with lazy node expansion (`explorer_tree_expanded`), folder name filtering, vector icons (`src/ui/icons.rs`), recursive directory sizes from `AnalysisReport`, and a resizable vertical splitter (`explorer_tree_width` persisted in `WorkspaceConfig`).
+  - **Center Pane (Virtualized File Table)**: Uses `ScrollArea::show_rows` to render only visible rows, supports bidirectional sorting (`Name`, `Type`, `Size`, `Modified`, `Created`, `Location`), single/Ctrl/Shift multi-selection, keyboard navigation (`Up`/`Down`/`Enter`/`Escape`), scoped search (`Folder` vs `Scan`), and safe context menus (`Open Folder`, `Copy Path`, `Copy Filename`, `Reveal in File Manager` validated via `symlink_metadata`, `Inspect Details`, and `Review in Cleanup`).
+  - **Right Pane (Details Inspector)**: Displays indexed metadata for single files (including BLAKE3 hash status), directories (`direct_bytes`/`recursive_bytes`, file/folder counts, completeness), or multi-selection summaries without reading file contents.
+- **Zero-Clone Caching**: `AnalysisReport`, `DiscoveryReport`, and `Vec<FileEntry>` are stored in `Arc` inside `AppState`, and filtered/sorted Explorer and Directory tables are cached (`explorer_cached_indices`, `dir_table_cached`) with dirty flags so rendering never clones or re-sorts large collections every frame.
+- **Keyboard Shortcuts**: `Ctrl+1..9` switches sections, `Ctrl+F` focuses search, `Ctrl+K` opens Command Palette, `Ctrl+B` toggles Navigation Pane, `Ctrl+T` cycles Theme, `F5` refreshes volumes, `Alt+Left`/`Alt+Right`/`Backspace` navigate Explorer history, and `Esc` closes transient dialogs or clears Explorer selection.

@@ -61,14 +61,111 @@ impl Default for ExclusionConfig {
     }
 }
 
+/// Sortable columns for the three-pane File Explorer table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExplorerSortColumn {
+    Name,
+    Type,
+    #[default]
+    Size,
+    Modified,
+    Created,
+    Location,
+}
+
+impl ExplorerSortColumn {
+    pub const ALL: [Self; 6] = [
+        Self::Name,
+        Self::Type,
+        Self::Size,
+        Self::Modified,
+        Self::Created,
+        Self::Location,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Type => "Type",
+            Self::Size => "Size",
+            Self::Modified => "Modified",
+            Self::Created => "Created",
+            Self::Location => "Location",
+        }
+    }
+}
+
+/// Persisted desktop workspace pane layout preferences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub show_nav_pane: bool,
+    pub show_inspector: bool,
+    pub nav_pane_width: f32,
+    pub inspector_width: f32,
+    pub show_explorer_tree: bool,
+    pub explorer_tree_width: f32,
+    pub explorer_sort_column: ExplorerSortColumn,
+    pub explorer_sort_ascending: bool,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            show_nav_pane: true,
+            show_inspector: false,
+            nav_pane_width: 205.0,
+            inspector_width: 270.0,
+            show_explorer_tree: true,
+            explorer_tree_width: 220.0,
+            explorer_sort_column: ExplorerSortColumn::Size,
+            explorer_sort_ascending: false,
+        }
+    }
+}
+
+impl WorkspaceConfig {
+    /// Clamp panel dimensions to safe finite ranges, falling back to defaults for `NaN`/`Inf`.
+    pub fn sanitized(&self) -> Self {
+        let defaults = Self::default();
+        let nav_w = if self.nav_pane_width.is_finite() {
+            self.nav_pane_width.clamp(170.0, 320.0)
+        } else {
+            defaults.nav_pane_width
+        };
+        let insp_w = if self.inspector_width.is_finite() {
+            self.inspector_width.clamp(220.0, 440.0)
+        } else {
+            defaults.inspector_width
+        };
+        let tree_w = if self.explorer_tree_width.is_finite() {
+            self.explorer_tree_width.clamp(150.0, 360.0)
+        } else {
+            defaults.explorer_tree_width
+        };
+        Self {
+            show_nav_pane: self.show_nav_pane,
+            show_inspector: self.show_inspector,
+            nav_pane_width: nav_w,
+            inspector_width: insp_w,
+            show_explorer_tree: self.show_explorer_tree,
+            explorer_tree_width: tree_w,
+            explorer_sort_column: self.explorer_sort_column,
+            explorer_sort_ascending: self.explorer_sort_ascending,
+        }
+    }
+}
+
 /// Top-level persisted application configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub schema_version: u32,
     pub theme: ThemePreference,
     pub exclusions: ExclusionConfig,
     pub enable_file_logging: bool,
+    pub workspace: WorkspaceConfig,
 }
 
 impl Default for AppConfig {
@@ -78,6 +175,7 @@ impl Default for AppConfig {
             theme: ThemePreference::System,
             exclusions: ExclusionConfig::default(),
             enable_file_logging: true,
+            workspace: WorkspaceConfig::default(),
         }
     }
 }
@@ -117,7 +215,10 @@ pub fn load_config(path: &Path) -> ConfigLoadOutcome {
     };
 
     match serde_json::from_str::<AppConfig>(&raw) {
-        Ok(config) => ConfigLoadOutcome::Loaded(config),
+        Ok(mut config) => {
+            config.workspace = config.workspace.sanitized();
+            ConfigLoadOutcome::Loaded(config)
+        }
         Err(source) => ConfigLoadOutcome::LoadFailed {
             error: DiskPilotError::ConfigParse {
                 path: path.to_path_buf(),
@@ -268,5 +369,36 @@ mod tests {
             fs::read_to_string(&backup_path).expect("read backup"),
             "{broken"
         );
+    }
+
+    #[test]
+    fn workspace_config_sanitizes_invalid_and_nan_dimensions() {
+        let bad = WorkspaceConfig {
+            show_nav_pane: false,
+            show_inspector: true,
+            nav_pane_width: f32::NAN,
+            inspector_width: 9999.0,
+            explorer_tree_width: f32::INFINITY,
+            ..WorkspaceConfig::default()
+        };
+        let clean = bad.sanitized();
+        assert!(!clean.show_nav_pane);
+        assert!(clean.show_inspector);
+        assert!((clean.nav_pane_width - 205.0).abs() < 0.01);
+        assert!((clean.inspector_width - 440.0).abs() < 0.01);
+        assert!((clean.explorer_tree_width - 220.0).abs() < 0.01);
+
+        let too_small = WorkspaceConfig {
+            show_nav_pane: true,
+            show_inspector: false,
+            nav_pane_width: -20.0,
+            inspector_width: 10.0,
+            explorer_tree_width: 40.0,
+            ..WorkspaceConfig::default()
+        };
+        let clean2 = too_small.sanitized();
+        assert!((clean2.nav_pane_width - 170.0).abs() < 0.01);
+        assert!((clean2.inspector_width - 220.0).abs() < 0.01);
+        assert!((clean2.explorer_tree_width - 150.0).abs() < 0.01);
     }
 }

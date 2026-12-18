@@ -51,6 +51,82 @@ pub fn insert_group(db: &mut Database, group: &DuplicateGroup) -> DbResult<()> {
     Ok(())
 }
 
+/// Delete all duplicate groups (and cascaded members) for a scan session.
+pub fn delete_by_scan(db: &Database, scan_id: Uuid) -> DbResult<usize> {
+    let affected = db
+        .conn()
+        .execute(
+            "DELETE FROM duplicate_groups WHERE scan_id = ?1",
+            [scan_id.to_string()],
+        )
+        .map_err(map_sqlite_err)?;
+    Ok(affected)
+}
+
+/// Replace duplicate groups for `scan_id` with `groups` inside a single transaction.
+pub fn replace_for_scan(
+    db: &mut Database,
+    scan_id: Uuid,
+    groups: &[DuplicateGroup],
+) -> DbResult<()> {
+    for group in groups {
+        group.validate()?;
+    }
+
+    let tx = db
+        .conn_mut()
+        .transaction()
+        .map_err(|err| DbError::Transaction(err.to_string()))?;
+
+    tx.execute(
+        "DELETE FROM duplicate_groups WHERE scan_id = ?1",
+        [scan_id.to_string()],
+    )
+    .map_err(map_sqlite_err)?;
+
+    {
+        let mut group_stmt = tx
+            .prepare_cached(
+                r#"
+                INSERT INTO duplicate_groups (
+                    id, scan_id, algorithm, content_hash, file_size, detected_at, status
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "#,
+            )
+            .map_err(map_sqlite_err)?;
+
+        let mut member_stmt = tx
+            .prepare_cached(
+                "INSERT INTO duplicate_group_members (group_id, file_entry_id) VALUES (?1, ?2)",
+            )
+            .map_err(map_sqlite_err)?;
+
+        for group in groups {
+            group_stmt
+                .execute(params![
+                    group.id.to_string(),
+                    group.scan_id.to_string(),
+                    group.algorithm.as_str(),
+                    group.content_hash,
+                    to_sql_i64(group.file_size, "file_size")?,
+                    group.detected_at.to_rfc3339(),
+                    group.status.as_str(),
+                ])
+                .map_err(map_sqlite_err)?;
+
+            for entry_id in &group.entry_ids {
+                member_stmt
+                    .execute(params![group.id.to_string(), entry_id.to_string()])
+                    .map_err(map_sqlite_err)?;
+            }
+        }
+    }
+
+    tx.commit()
+        .map_err(|err| DbError::Transaction(err.to_string()))?;
+    Ok(())
+}
+
 pub fn get_by_id(db: &Database, id: Uuid) -> DbResult<Option<DuplicateGroup>> {
     let mut stmt = db
         .conn()

@@ -39,25 +39,25 @@ pub const SUBSYSTEM_STATUS: [ModuleStatus; 7] = [
     ModuleStatus {
         name: "Storage Analysis & Treemap",
         phase: "Phase 4",
-        ready: false,
-        summary: "Planned: directory aggregation and interactive usage visualization",
+        ready: true,
+        summary: "Recursive directory aggregation, storage stats, and interactive treemap",
     },
     ModuleStatus {
         name: "Duplicate Finder (BLAKE3)",
         phase: "Phase 4",
-        ready: false,
-        summary: "Planned: size pre-filtering and parallel BLAKE3 hashing",
+        ready: true,
+        summary: "Size pre-filtering, metadata verification, SQLite hash cache, and bounded BLAKE3",
     },
     ModuleStatus {
         name: "File Discovery",
         phase: "Phase 4",
-        ready: false,
-        summary: "Planned: large, old, temporary, empty directory, and broken symlink detection",
+        ready: true,
+        summary: "Large, old, temporary, empty directory, and broken symlink detection",
     },
     ModuleStatus {
         name: "Safe Cleanup & Quarantine",
         phase: "Phase 5",
-        ready: false,
-        summary: "Planned: dry-run preview, OS trash, and conflict-checked restoration",
+        ready: true,
+        summary: "Live preview, same-volume quarantine, OS trash, crash recovery, and restoration",
     },
 ];

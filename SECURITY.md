@@ -20,6 +20,7 @@ Because DiskPilot interacts with real user files, filesystem safety is treated a
 4. No silent privilege elevation.
 5. Destructive operations require explicit dry-run/preview and user confirmation.
 6. Restoration checks for filename conflicts before writing.
+7. Same-filesystem atomic quarantine and startup crash recovery journal details are documented in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Dependency Security
 
