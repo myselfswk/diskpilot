@@ -148,36 +148,35 @@ impl DiskPilotApp {
             return;
         }
 
-        if let Some(mut handle) = self.state.active_cleanup.take() {
-            handle.cancellation.cancel();
-            if let Some(jh) = handle.join_handle.take() {
-                let _ = jh.join();
-            }
-        }
         if let Some(mut handle) = self.state.active_analysis.take()
             && let Some(jh) = handle.join_handle.take()
         {
             match jh.join() {
                 Ok(Ok((analysis, discovery, entries))) => {
-                    self.state.treemap_focus_node = analysis.treemap.as_ref().map(|t| t.root);
-                    self.state.explorer_current_dir = Some(analysis.scan.root_path.clone());
-                    self.state.explorer_back_stack.clear();
-                    self.state.explorer_forward_stack.clear();
-                    self.state.explorer_page = 0;
-                    self.state.explorer_selected_entry = None;
-                    self.state.explorer_selected_paths.clear();
-                    self.state.explorer_selection_anchor = None;
-                    self.state.explorer_focused_row = None;
-                    self.state.explorer_tree_expanded.clear();
-                    self.state
-                        .explorer_tree_expanded
-                        .insert(analysis.scan.root_path.clone());
-                    self.state.explorer_tree_dirty = true;
-                    self.state.explorer_cache_dirty = true;
-                    self.state.dir_table_dirty = true;
-                    self.state.analysis_report = Some(Arc::new(analysis));
-                    self.state.discovery_report = Some(Arc::new(discovery));
-                    self.state.indexed_entries = Arc::new(entries);
+                    let matches_selected = self.state.selected_scan_id.is_none()
+                        || self.state.selected_scan_id == Some(analysis.scan.id);
+                    if matches_selected {
+                        self.state.treemap_focus_node = analysis.treemap.as_ref().map(|t| t.root);
+                        self.state.treemap_selected_node = None;
+                        self.state.explorer_current_dir = Some(analysis.scan.root_path.clone());
+                        self.state.explorer_back_stack.clear();
+                        self.state.explorer_forward_stack.clear();
+                        self.state.explorer_page = 0;
+                        self.state.explorer_selected_entry = None;
+                        self.state.explorer_selected_paths.clear();
+                        self.state.explorer_selection_anchor = None;
+                        self.state.explorer_focused_row = None;
+                        self.state.explorer_tree_expanded.clear();
+                        self.state
+                            .explorer_tree_expanded
+                            .insert(analysis.scan.root_path.clone());
+                        self.state.explorer_tree_dirty = true;
+                        self.state.explorer_cache_dirty = true;
+                        self.state.dir_table_dirty = true;
+                        self.state.analysis_report = Some(Arc::new(analysis));
+                        self.state.discovery_report = Some(Arc::new(discovery));
+                        self.state.indexed_entries = Arc::new(entries);
+                    }
                 }
                 Ok(Err(err)) => {
                     self.state.status_banner = Some(StatusBanner {
@@ -232,11 +231,15 @@ impl DiskPilotApp {
                                 ),
                             )
                         };
-                        self.state.duplicate_report = Some(report);
-                        self.state.status_banner = Some(StatusBanner {
-                            level,
-                            message: msg,
-                        });
+                        if self.state.selected_scan_id.is_none()
+                            || self.state.selected_scan_id == Some(report.scan_id)
+                        {
+                            self.state.duplicate_report = Some(report);
+                            self.state.status_banner = Some(StatusBanner {
+                                level,
+                                message: msg,
+                            });
+                        }
                     }
                     Ok(Err(err)) => {
                         self.state.status_banner = Some(StatusBanner {
@@ -385,6 +388,32 @@ impl DiskPilotApp {
                 apply_theme(ctx, pref);
             }
             AppCommand::SaveConfig => {
+                let large_ok = self
+                    .state
+                    .discovery_large_mb_input
+                    .trim()
+                    .parse::<u64>()
+                    .is_ok_and(|v| v > 0);
+                let old_ok = self
+                    .state
+                    .discovery_old_days_input
+                    .trim()
+                    .parse::<i64>()
+                    .is_ok_and(|v| v > 0);
+                let dup_ok = self
+                    .state
+                    .dup_min_size_kb_input
+                    .trim()
+                    .parse::<u64>()
+                    .is_ok();
+                if !large_ok || !old_ok || !dup_ok {
+                    self.state.status_banner = Some(StatusBanner {
+                        level: StatusLevel::Error,
+                        message: "Invalid threshold input: Large (MiB) and Old (days) must be positive integers, and Duplicate min size (KiB) must be a non-negative integer.".to_owned(),
+                    });
+                    return;
+                }
+
                 self.state.settings.theme = self.state.config.theme;
                 self.state.settings.include_hidden = self.state.config.exclusions.include_hidden;
                 self.state.settings.follow_symlinks = self.state.config.exclusions.follow_symlinks;
@@ -471,6 +500,12 @@ impl DiskPilotApp {
             AppCommand::RefreshVolumes => match HostPlatform.list_volumes() {
                 Ok(volumes) => {
                     let count = volumes.len();
+                    self.state.volume_error = None;
+                    if let Some(sel) = &self.state.selected_volume
+                        && !volumes.iter().any(|v| &v.mount_point == sel)
+                    {
+                        self.state.selected_volume = None;
+                    }
                     self.state.volumes = volumes;
                     self.state.status_banner = Some(StatusBanner {
                         level: StatusLevel::Info,
@@ -478,12 +513,64 @@ impl DiskPilotApp {
                     });
                 }
                 Err(err) => {
+                    let msg = format!("Failed to refresh volumes: {err}");
+                    self.state.volume_error = Some(msg.clone());
                     self.state.status_banner = Some(StatusBanner {
                         level: StatusLevel::Error,
-                        message: format!("Failed to refresh volumes: {err}"),
+                        message: msg,
                     });
                 }
             },
+            AppCommand::SelectVolume(mount) => {
+                self.state.selected_volume = Some(mount);
+            }
+            AppCommand::OpenVolumeInScanner(mount) => {
+                self.state.selected_volume = Some(mount.clone());
+                self.state.selected_scan_root = Some(mount);
+                self.state.active_section = NavSection::DiskAnalyzer;
+            }
+            AppCommand::ScanVolume(mount) => {
+                self.state.selected_volume = Some(mount.clone());
+                self.state.selected_scan_root = Some(mount);
+                self.state.active_section = NavSection::DiskAnalyzer;
+                if self.state.active_scan.is_none() {
+                    self.handle_command(ctx, AppCommand::StartScan);
+                }
+            }
+            AppCommand::OpenVolumeInExplorer(mount) => {
+                self.state.selected_volume = Some(mount.clone());
+                if let Some(scan_id) = self
+                    .state
+                    .recent_scans
+                    .iter()
+                    .find(|s| s.root_path == mount)
+                    .map(|s| s.id)
+                {
+                    if self.state.selected_scan_id != Some(scan_id) {
+                        self.state.selected_scan_id = Some(scan_id);
+                        self.spawn_analysis(scan_id);
+                    }
+                    self.state.active_section = NavSection::FileExplorer;
+                } else {
+                    self.state.status_banner = Some(StatusBanner {
+                        level: StatusLevel::Info,
+                        message: format!(
+                            "No indexed scan found for '{}'. Run a scan first to browse in File Explorer.",
+                            mount.display()
+                        ),
+                    });
+                }
+            }
+            AppCommand::OpenScanInExplorer(scan_id) => {
+                if self.state.selected_scan_id != Some(scan_id) {
+                    self.state.selected_scan_id = Some(scan_id);
+                    self.spawn_analysis(scan_id);
+                }
+                self.state.active_section = NavSection::FileExplorer;
+            }
+            AppCommand::SelectTreemapNode(node_id) => {
+                self.state.treemap_selected_node = Some(node_id);
+            }
             AppCommand::BrowseScanRoot => {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.state.selected_scan_root = Some(folder);
@@ -579,6 +666,15 @@ impl DiskPilotApp {
             }
             AppCommand::SelectScan(scan_id) => {
                 self.state.selected_scan_id = Some(scan_id);
+                if self
+                    .state
+                    .duplicate_report
+                    .as_ref()
+                    .is_some_and(|r| r.scan_id != scan_id)
+                {
+                    self.state.duplicate_report = None;
+                    self.state.last_duplicate_progress = None;
+                }
                 self.spawn_analysis(scan_id);
             }
             AppCommand::RunAnalysis(scan_id) | AppCommand::RunDiscovery(scan_id) => {
@@ -612,7 +708,7 @@ impl DiskPilotApp {
 
                 let options = DuplicateScanOptions {
                     min_size_bytes,
-                    include_hidden: self.state.settings.include_hidden,
+                    include_hidden: self.state.config.exclusions.include_hidden,
                     scope_prefix: None,
                     max_concurrency: usize::from(
                         self.state.settings.max_scan_concurrency.clamp(1, 64),
@@ -838,10 +934,41 @@ impl DiskPilotApp {
             }
             AppCommand::GenerateCleanupPreview => {
                 let all_candidates = collect_review_candidates(&self.state);
-                let selected: Vec<_> = all_candidates
+                let mut selected: Vec<_> = all_candidates
                     .into_iter()
                     .filter(|c| self.state.cleanup_selected_paths.contains(&c.path))
                     .collect();
+
+                // Also preserve any items queued directly from File Explorer that were not in discovery/duplicates.
+                let mut seen: std::collections::HashSet<_> =
+                    selected.iter().map(|c| c.path.clone()).collect();
+                for path in &self.state.cleanup_selected_paths {
+                    if seen.insert(path.clone()) {
+                        if let Some(entry) =
+                            self.state.indexed_entries.iter().find(|e| &e.path == path)
+                        {
+                            selected.push(crate::cleanup::CleanupCandidate::from_entry(
+                                entry,
+                                "Selected from File Explorer".to_owned(),
+                            ));
+                        } else {
+                            let file_name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.display().to_string());
+                            selected.push(crate::cleanup::CleanupCandidate {
+                                file_entry_id: None,
+                                path: path.clone(),
+                                file_name,
+                                entry_type: crate::domain::file_entry::EntryType::RegularFile,
+                                expected_size_bytes: None,
+                                expected_modified_at: None,
+                                expected_file_identity: None,
+                                discovery_reason: "Selected manually".to_owned(),
+                            });
+                        }
+                    }
+                }
 
                 if selected.is_empty() {
                     self.state.status_banner = Some(StatusBanner {
@@ -857,12 +984,14 @@ impl DiskPilotApp {
                     quarantine_roots: self.state.quarantine_roots.clone(),
                 });
                 self.state.cleanup_preview = Some(preview);
+                self.state.cleanup_confirm_checked = false;
                 self.state.cleanup_tab = CleanupTab::Preview;
             }
             AppCommand::ExecuteCleanupPreview => {
                 if self.state.active_cleanup.is_some() {
                     return;
                 }
+                self.state.cleanup_confirm_checked = false;
                 let Some(preview) = self.state.cleanup_preview.clone() else {
                     return;
                 };
@@ -982,65 +1111,37 @@ impl DiskPilotApp {
         let wants_text = ctx.egui_wants_keyboard_input();
         let mut cmd = None;
         ctx.input(|i| {
-            if i.modifiers.ctrl {
-                for (idx, section) in NavSection::ALL.iter().enumerate() {
-                    let key = match idx {
-                        0 => Some(egui::Key::Num1),
-                        1 => Some(egui::Key::Num2),
-                        2 => Some(egui::Key::Num3),
-                        3 => Some(egui::Key::Num4),
-                        4 => Some(egui::Key::Num5),
-                        5 => Some(egui::Key::Num6),
-                        6 => Some(egui::Key::Num7),
-                        7 => Some(egui::Key::Num8),
-                        8 => Some(egui::Key::Num9),
-                        _ => None,
-                    };
-                    if let Some(k) = key
-                        && i.key_pressed(k)
-                    {
-                        cmd = Some(AppCommand::Navigate(*section));
-                    }
-                }
-                if i.key_pressed(egui::Key::F) {
-                    cmd = Some(AppCommand::Navigate(NavSection::FileExplorer));
-                }
-                if i.key_pressed(egui::Key::K) {
-                    cmd = Some(AppCommand::ToggleCommandPalette);
-                }
-                if i.key_pressed(egui::Key::B) {
-                    cmd = Some(AppCommand::ToggleNavPane);
-                }
-                if i.key_pressed(egui::Key::O) {
-                    cmd = Some(AppCommand::BrowseScanRoot);
-                }
-                if i.key_pressed(egui::Key::T) {
-                    let next = match self.state.config.theme {
-                        crate::config::ThemePreference::System => {
-                            crate::config::ThemePreference::Light
-                        }
-                        crate::config::ThemePreference::Light => {
-                            crate::config::ThemePreference::Dark
-                        }
-                        crate::config::ThemePreference::Dark => {
-                            crate::config::ThemePreference::System
-                        }
-                    };
-                    cmd = Some(AppCommand::SetTheme(next));
-                }
-            } else if i.modifiers.alt && self.state.active_section == NavSection::FileExplorer {
-                if i.key_pressed(egui::Key::ArrowLeft) {
-                    cmd = Some(AppCommand::ExplorerBack);
-                } else if i.key_pressed(egui::Key::ArrowRight) {
-                    cmd = Some(AppCommand::ExplorerForward);
-                }
-            } else if !wants_text {
-                if i.key_pressed(egui::Key::F5) {
-                    cmd = Some(AppCommand::RefreshVolumes);
-                } else if i.key_pressed(egui::Key::Backspace)
-                    && self.state.active_section == NavSection::FileExplorer
+            const SHORTCUT_KEYS: [egui::Key; 18] = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+                egui::Key::Num9,
+                egui::Key::F,
+                egui::Key::K,
+                egui::Key::B,
+                egui::Key::O,
+                egui::Key::T,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::F5,
+                egui::Key::Backspace,
+            ];
+            for key in SHORTCUT_KEYS {
+                if i.key_pressed(key)
+                    && let Some(resolved) = resolve_global_shortcut(
+                        i.modifiers,
+                        key,
+                        wants_text,
+                        self.state.active_section,
+                        self.state.config.theme,
+                    )
                 {
-                    cmd = Some(AppCommand::ExplorerUp);
+                    cmd = Some(resolved);
                 }
             }
 
@@ -1057,6 +1158,69 @@ impl DiskPilotApp {
         });
         cmd
     }
+}
+
+/// Resolve a global application keyboard shortcut using egui's cross-platform
+/// `modifiers.command` (`Cmd` on macOS, `Ctrl` on Windows/Linux).
+pub fn resolve_global_shortcut(
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+    wants_text: bool,
+    active_section: NavSection,
+    current_theme: crate::config::ThemePreference,
+) -> Option<AppCommand> {
+    if modifiers.command && !modifiers.alt {
+        let nav_idx = match key {
+            egui::Key::Num1 => Some(0),
+            egui::Key::Num2 => Some(1),
+            egui::Key::Num3 => Some(2),
+            egui::Key::Num4 => Some(3),
+            egui::Key::Num5 => Some(4),
+            egui::Key::Num6 => Some(5),
+            egui::Key::Num7 => Some(6),
+            egui::Key::Num8 => Some(7),
+            egui::Key::Num9 => Some(8),
+            _ => None,
+        };
+        if let Some(idx) = nav_idx {
+            return NavSection::ALL.get(idx).copied().map(AppCommand::Navigate);
+        }
+        return match key {
+            egui::Key::F => Some(AppCommand::Navigate(NavSection::FileExplorer)),
+            egui::Key::K => Some(AppCommand::ToggleCommandPalette),
+            egui::Key::B => Some(AppCommand::ToggleNavPane),
+            egui::Key::O => Some(AppCommand::BrowseScanRoot),
+            egui::Key::T => {
+                let next = match current_theme {
+                    crate::config::ThemePreference::System => crate::config::ThemePreference::Light,
+                    crate::config::ThemePreference::Light => crate::config::ThemePreference::Dark,
+                    crate::config::ThemePreference::Dark => crate::config::ThemePreference::System,
+                };
+                Some(AppCommand::SetTheme(next))
+            }
+            _ => None,
+        };
+    }
+
+    if !modifiers.command && modifiers.alt && active_section == NavSection::FileExplorer {
+        return match key {
+            egui::Key::ArrowLeft => Some(AppCommand::ExplorerBack),
+            egui::Key::ArrowRight => Some(AppCommand::ExplorerForward),
+            _ => None,
+        };
+    }
+
+    if !modifiers.command && !modifiers.alt && !wants_text {
+        return match key {
+            egui::Key::F5 => Some(AppCommand::RefreshVolumes),
+            egui::Key::Backspace if active_section == NavSection::FileExplorer => {
+                Some(AppCommand::ExplorerUp)
+            }
+            _ => None,
+        };
+    }
+
+    None
 }
 
 impl eframe::App for DiskPilotApp {
@@ -1305,6 +1469,26 @@ fn render_inspector_shell(ui: &mut egui::Ui, state: &AppState, palette: &Palette
     );
     ui.separator();
     ui.add_space(4.0);
+
+    // Contextual Volume Inspector on Disks & Volumes
+    if state.active_section == NavSection::Disks
+        && let Some(mount) = &state.selected_volume
+        && let Some(vol) = state.volumes.iter().find(|v| &v.mount_point == mount)
+    {
+        render_volume_inspector(ui, state, palette, vol);
+        return;
+    }
+
+    // Contextual Treemap Node Inspector on Scanner & Treemap
+    if state.active_section == NavSection::DiskAnalyzer
+        && let Some(report) = &state.analysis_report
+        && let Some(tree) = &report.treemap
+        && let Some(node_id) = state.treemap_selected_node
+        && let Some(node) = tree.get(node_id)
+    {
+        render_treemap_node_inspector(ui, palette, node, report.statistics.scan_complete);
+        return;
+    }
 
     let multi_count = state.explorer_selected_paths.len();
     if multi_count > 1 {
@@ -1702,5 +1886,255 @@ fn render_directory_inspector(
                 );
                 ui.end_row();
             }
+        });
+}
+
+fn render_volume_inspector(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    palette: &Palette,
+    vol: &crate::platform::VolumeDescriptor,
+) {
+    let pres = crate::ui::disks_view::volume_presentation(vol);
+    ui.label(egui::RichText::new(&pres.title).strong());
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button("Copy Mount Path").clicked() {
+            ui.ctx().copy_text(pres.mount_label.clone());
+        }
+    });
+    ui.label(
+        egui::RichText::new(&pres.mount_label)
+            .small()
+            .monospace()
+            .color(palette.muted_text),
+    );
+    ui.add_space(6.0);
+
+    egui::Grid::new("insp_vol_grid")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Filesystem")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(egui::RichText::new(&pres.fs_label).small());
+            ui.end_row();
+
+            ui.label(
+                egui::RichText::new("Volume Type")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(egui::RichText::new(&pres.kind_label).small());
+            ui.end_row();
+
+            ui.label(
+                egui::RichText::new("Read-Only")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            let ro_text = match vol.is_read_only {
+                Some(true) => "Yes",
+                Some(false) => "No",
+                None => "Unknown",
+            };
+            ui.label(egui::RichText::new(ro_text).small());
+            ui.end_row();
+
+            ui.label(
+                egui::RichText::new("Total")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(
+                egui::RichText::new(
+                    pres.total_bytes
+                        .map(|b| bytesize::ByteSize(b).to_string())
+                        .unwrap_or_else(|| "Unavailable".to_owned()),
+                )
+                .small(),
+            );
+            ui.end_row();
+
+            ui.label(
+                egui::RichText::new("Used")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(
+                egui::RichText::new(
+                    pres.used_bytes
+                        .map(|b| bytesize::ByteSize(b).to_string())
+                        .unwrap_or_else(|| "Unavailable".to_owned()),
+                )
+                .small(),
+            );
+            ui.end_row();
+
+            ui.label(
+                egui::RichText::new("Free")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(
+                egui::RichText::new(
+                    pres.available_bytes
+                        .map(|b| bytesize::ByteSize(b).to_string())
+                        .unwrap_or_else(|| "Unavailable".to_owned()),
+                )
+                .small(),
+            );
+            ui.end_row();
+
+            if let Some(frac) = pres.usage_fraction {
+                ui.label(
+                    egui::RichText::new("Usage")
+                        .small()
+                        .color(palette.muted_text),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.1}%", frac * 100.0))
+                        .small()
+                        .strong(),
+                );
+                ui.end_row();
+            }
+        });
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new("Associated Scan")
+            .small()
+            .strong()
+            .color(palette.text_primary),
+    );
+    if let Some(scan) = state
+        .recent_scans
+        .iter()
+        .find(|s| s.root_path == vol.mount_point)
+    {
+        ui.label(
+            egui::RichText::new(format!(
+                "Status: {} • {} files • {}",
+                scan.status,
+                scan.files_processed,
+                bytesize::ByteSize(scan.total_bytes)
+            ))
+            .small()
+            .color(palette.muted_text),
+        );
+    } else {
+        ui.label(
+            egui::RichText::new("Not scanned yet. Physical capacity is OS-reported.")
+                .small()
+                .color(palette.muted_text),
+        );
+    }
+}
+
+fn render_treemap_node_inspector(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    node: &crate::analysis::TreemapNode,
+    scan_complete: bool,
+) {
+    ui.label(egui::RichText::new(&node.name).strong());
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button("Copy Path").clicked() {
+            ui.ctx().copy_text(node.path.display().to_string());
+        }
+    });
+    ui.label(
+        egui::RichText::new(node.path.display().to_string())
+            .small()
+            .monospace()
+            .color(palette.muted_text),
+    );
+    ui.add_space(6.0);
+
+    egui::Grid::new("insp_treemap_grid")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Type")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(egui::RichText::new(if node.is_dir { "Directory" } else { "File" }).small());
+            ui.end_row();
+
+            if !node.is_dir {
+                let ext = node.path.extension().and_then(|e| e.to_str());
+                ui.label(
+                    egui::RichText::new("Category")
+                        .small()
+                        .color(palette.muted_text),
+                );
+                ui.label(
+                    egui::RichText::new(crate::analysis::classify_extension(ext).label()).small(),
+                );
+                ui.end_row();
+            }
+
+            ui.label(
+                egui::RichText::new("Total Size")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} ({} B)",
+                    bytesize::ByteSize(node.total_bytes),
+                    node.total_bytes
+                ))
+                .small()
+                .strong(),
+            );
+            ui.end_row();
+
+            if node.is_dir {
+                ui.label(
+                    egui::RichText::new("Direct Size")
+                        .small()
+                        .color(palette.muted_text),
+                );
+                ui.label(
+                    egui::RichText::new(bytesize::ByteSize(node.direct_bytes).to_string()).small(),
+                );
+                ui.end_row();
+
+                ui.label(
+                    egui::RichText::new("Files")
+                        .small()
+                        .color(palette.muted_text),
+                );
+                ui.label(egui::RichText::new(node.file_count.to_string()).small());
+                ui.end_row();
+            }
+
+            ui.label(
+                egui::RichText::new("Snapshot")
+                    .small()
+                    .color(palette.muted_text),
+            );
+            ui.label(
+                egui::RichText::new(if scan_complete {
+                    "Complete"
+                } else {
+                    "Partial / Incomplete"
+                })
+                .small()
+                .color(if scan_complete {
+                    palette.success
+                } else {
+                    palette.warning
+                }),
+            );
+            ui.end_row();
         });
 }

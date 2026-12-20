@@ -1,67 +1,78 @@
 # DiskPilot
 
-DiskPilot is a privacy-focused, open-source desktop storage management application written 100% in Rust. It is designed to help users understand, analyze, organize, and safely reclaim disk storage on macOS, Windows, and Linux—completely offline, with zero telemetry.
+DiskPilot is a privacy-focused, offline-first, open-source desktop storage management application written entirely in Rust (`eframe`/`egui`).
 
-## Vision
+## Key Capabilities
 
-- **Local-first & Offline-first**: All indexing, hashing, and analysis happen locally on your machine. No accounts, no cloud uploads, no network telemetry.
-- **Safety-first**: Never permanently delete files automatically, never follow symlinks by default, and always preview before cleanup with OS trash and recoverable quarantine support.
-- **Native & Fast**: Built with `eframe`/`egui`, `tokio`, `rayon`, `blake3`, and bundled `rusqlite`.
+- **Desktop-Native Workspace**: Menu bar, contextual toolbar, resizable/collapsible navigation pane and Details Inspector, status bar, `Ctrl+K` Command Palette, and persisted Dark / Light / System themes.
+- **Disks & Volumes**: Live OS volume detection (`sysinfo`) showing mount points, filesystems, capacity, usage, and read-only/removable flags.
+- **Safe Filesystem Scanner & Treemap**: Read-only traversal (`walkdir`) that does not follow symlinks by default, with live progress, cancellation, SQLite-persisted scan sessions, and interactive treemap + directory size aggregation.
+- **Three-Pane File Explorer**: Hierarchical folder tree, sortable/filterable file table with multi-selection and context menus, breadcrumb navigation, and contextual Details Inspector.
+- **BLAKE3 Duplicate Detection**: Size-based candidate pre-filtering, bounded parallel streaming BLAKE3 hashing (`rayon`), and pre/post-hash metadata verification.
+- **File Discovery**: Categorized discovery for Large Files, Old Files, Temporary Files (with classification reasons), Empty Directories, and Broken Symlinks.
+- **Safe Cleanup, Quarantine & Restoration**:
+  - Explicit preview and confirmation before any file operation.
+  - Pre-execution revalidation of file type, size, modification timestamp, and platform file identity.
+  - DiskPilot-managed **Quarantine** using atomic same-filesystem, no-overwrite OS rename primitives (`MoveFileExW`, `renamex_np`, `renameat2`), with crash-recovery journaling in SQLite and non-overwriting restoration.
+  - Separate **System Trash** integration (`trash` crate) that is never conflated with DiskPilot Quarantine.
+  - Cross-volume quarantine moves fail closed rather than falling back to copy-and-delete.
 
-## Current Development Status
+## Privacy & Offline-First Guarantees
 
-**Phase 6: Desktop UI Completion, UX & Visual Polish (Implemented)**
+- **100% Local**: No telemetry, analytics, cloud services, or outbound network requests.
+- **Read-Only by Default**: Scanning, analysis, duplicate detection, and discovery never modify or delete user files.
+- **No Unattended Cleanup**: Every quarantine, trash, or restore action requires explicit user selection, preview review, and confirmation.
 
-### Implemented
-- **Phase 1**: Modular Rust architecture, OS-specific directories (`directories`), safe JSON config with explicit recovery, `tracing` diagnostics, and functional `eframe`/`egui` desktop shell with live System / Light / Dark themes
-- **Phase 2**: Pure Rust domain models (`ScanSession`, `FileEntry`, `DuplicateGroup`, `CleanupRecord`, `ApplicationSettings`, `ScanExclusion`), bundled SQLite (`rusqlite`) with WAL mode, foreign keys, versioned schema migrations (v1–v9), and typed repositories
-- **Phase 3**: Cross-platform mounted volume detection (`sysinfo`), bounded/cancellable read-only `walkdir` scanner, metadata collection without following symlinks by default, batched SQLite persistence, and live progress/cancellation
-- **Phase 4**: Read-only storage analysis (recursive directory sizes, file-type & extension distributions, interactive treemap), exact duplicate detection (size pre-filtering, metadata verification, SQLite hash cache, bounded parallel streaming BLAKE3 hashing, cancellation), and file discovery (large, old, temporary, empty directories, broken symlinks)
-- **Phase 5 & 5.1**: Safe cleanup review & live-validated dry-run preview, same-filesystem atomic exclusive-rename quarantine (`MoveFileExW` / `renamex_np` / `renameat2`), OS Trash integration (`trash`), conflict-checked restoration, Windows volume/identity/reparse-point safety, and idempotent startup crash recovery journal
-- **Phase 6**: Full desktop shell (`1280×800` default, top search/theme toolbar, resizable sidebar, bottom task status bar), Dashboard, Disks & Volumes, Scanner & Nested Treemap, Indexed File Explorer, Duplicates, File Discovery, Cleanup Center, Quarantine & History, Settings, and keyboard shortcuts (`Ctrl+1..9`, `Ctrl+F`, `F5`, `Esc`)
+## Supported Platforms
 
-## Technology Stack
+| Platform | Target | Status |
+|---|---|---|
+| Windows 10 / 11 (x64) | `x86_64-pc-windows-msvc` | Primary runtime-verified target |
+| macOS (Apple Silicon / Intel) | `aarch64-apple-darwin`, `x86_64-apple-darwin` | Supported in code & CI (requires macOS runtime verification) |
+| Linux (x64, X11 / Wayland) | `x86_64-unknown-linux-gnu` | Supported in code & CI (requires Linux runtime verification) |
 
-- **Language**: Rust (Edition 2024, stable toolchain)
-- **Desktop UI**: `eframe` / `egui`
-- **Async & Parallelism**: `tokio`, `rayon`
-- **Filesystem & Hashing**: `walkdir`, `blake3`, `notify`, `directories`, `trash`, `rfd`, `open`, `bytesize`
-- **Persistence & Serialization**: `rusqlite` (bundled), `serde`, `serde_json`, `chrono`, `uuid`
-- **Diagnostics & Errors**: `tracing`, `tracing-subscriber`, `anyhow`, `thiserror`
+See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) for platform-specific behavior, filesystem guarantees, and limitations.
 
-## Prerequisites
+## Quick Start (Build from Source)
 
-- Rust stable toolchain (`rustup`, `rustc`, `cargo`)
-- On macOS: Xcode Command Line Tools (`xcode-select --install`)
-- On Linux: standard C compiler and system libraries required by `eframe`/`winit`/`rfd` (e.g. `libxkbcommon-dev`, `libgtk-3-dev`, `pkg-config`)
-- On Windows: MSVC build tools
-
-## Build & Run
+Prerequisites: Rust stable toolchain (`rustc` / `cargo`, edition 2024).
 
 ```bash
-# Clone the repository (once published)
-git clone <repository-url>
-cd diskpilot
+cargo build --release --locked
+```
 
-# Check formatting, lints, and tests
+Run the application:
+
+```bash
+cargo run --release --locked
+```
+
+For platform-specific build dependencies and portable archive installation, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Keyboard Shortcuts
+
+- `Ctrl+K` — Open Command Palette
+- `Ctrl+F` — Focus search (where supported on the active screen)
+- `F5` — Refresh current view / volumes
+- `Esc` — Close Command Palette or active modal dialog
+
+## Development & Verification
+
+```bash
 cargo fmt --check
-cargo check
-cargo clippy --all-targets --all-features
-cargo test
-
-# Run the desktop application
-cargo run
+cargo check --locked
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked
 ```
 
-To customize log verbosity:
+See [docs/RELEASING.md](docs/RELEASING.md) for release packaging and verification procedures, [SECURITY.md](SECURITY.md) for vulnerability reporting and safety invariants, and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 
-```bash
-RUST_LOG=diskpilot=debug,warn cargo run
-```
+## Known Limitations (v0.1.0)
 
-## Contributing
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before opening a pull request.
+- **Cross-volume quarantine**: Moving files to Quarantine requires source and quarantine directory to reside on the same filesystem/volume; cross-volume moves are rejected safely.
+- **No permanent deletion**: DiskPilot v0.1.0 intentionally does not perform permanent file deletion (`rm`).
+- **Release binaries are unsigned**: Portable release archives are accompanied by `SHA256SUMS.txt` checksums rather than OS-specific Authenticode or Apple notarization signatures.
+- **macOS & Linux runtime verification**: Automated CI validates compilation, Clippy, and tests on `windows-latest`, `macos-latest`, and `ubuntu-latest`; interactive GUI testing on v0.1.0 has been performed on Windows.
 
 ## License
 

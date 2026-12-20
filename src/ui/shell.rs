@@ -6,11 +6,20 @@ use crate::core::events::AppCommand;
 use crate::core::state::{AppState, NavSection};
 use crate::ui::theme::Palette;
 
-/// A single actionable entry in the `Ctrl+K` Command Palette.
+/// Platform-aware modifier shortcut label (`Cmd+...` on macOS, `Ctrl+...` on Windows/Linux).
+pub fn shortcut_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("Cmd+{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
+/// A single actionable entry in the Command Palette.
 #[derive(Debug, Clone)]
 pub struct PaletteCommand {
     pub label: String,
-    pub shortcut: &'static str,
+    pub shortcut: String,
     pub category: &'static str,
     pub command: AppCommand,
 }
@@ -20,17 +29,10 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
     let mut cmds = Vec::new();
 
     for (idx, &section) in NavSection::ALL.iter().enumerate() {
-        let shortcut = match idx {
-            0 => "Ctrl+1",
-            1 => "Ctrl+2",
-            2 => "Ctrl+3",
-            3 => "Ctrl+4",
-            4 => "Ctrl+5",
-            5 => "Ctrl+6",
-            6 => "Ctrl+7",
-            7 => "Ctrl+8",
-            8 => "Ctrl+9",
-            _ => "",
+        let shortcut = if idx < 9 {
+            shortcut_label(&(idx + 1).to_string())
+        } else {
+            String::new()
         };
         cmds.push(PaletteCommand {
             label: format!("Go to {}", section.label()),
@@ -42,21 +44,21 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
 
     cmds.push(PaletteCommand {
         label: "Open Folder for Scan...".to_owned(),
-        shortcut: "Ctrl+O",
+        shortcut: shortcut_label("O"),
         category: "File",
         command: AppCommand::BrowseScanRoot,
     });
     if state.active_scan.is_some() {
         cmds.push(PaletteCommand {
             label: "Cancel Active Scan".to_owned(),
-            shortcut: "Esc",
+            shortcut: "Esc".to_owned(),
             category: "Scan",
             command: AppCommand::CancelScan,
         });
     } else if state.selected_scan_root.is_some() {
         cmds.push(PaletteCommand {
             label: "Start Scan".to_owned(),
-            shortcut: "",
+            shortcut: String::new(),
             category: "Scan",
             command: AppCommand::StartScan,
         });
@@ -65,14 +67,14 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
     if let Some(scan_id) = state.selected_scan_id {
         cmds.push(PaletteCommand {
             label: "Re-analyze Selected Scan".to_owned(),
-            shortcut: "",
+            shortcut: String::new(),
             category: "Scan",
             command: AppCommand::RunAnalysis(scan_id),
         });
         if state.active_duplicate_scan.is_none() {
             cmds.push(PaletteCommand {
                 label: "Find Duplicates in Selected Scan".to_owned(),
-                shortcut: "",
+                shortcut: String::new(),
                 category: "Tools",
                 command: AppCommand::StartDuplicateDetection(scan_id),
             });
@@ -81,25 +83,25 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
 
     cmds.push(PaletteCommand {
         label: "Refresh Volumes".to_owned(),
-        shortcut: "F5",
+        shortcut: "F5".to_owned(),
         category: "System",
         command: AppCommand::RefreshVolumes,
     });
     cmds.push(PaletteCommand {
         label: "Toggle Navigation Pane".to_owned(),
-        shortcut: "Ctrl+B",
+        shortcut: shortcut_label("B"),
         category: "View",
         command: AppCommand::ToggleNavPane,
     });
     cmds.push(PaletteCommand {
         label: "Toggle Details Inspector".to_owned(),
-        shortcut: "",
+        shortcut: String::new(),
         category: "View",
         command: AppCommand::ToggleInspector,
     });
     cmds.push(PaletteCommand {
         label: "Toggle Explorer Folder Tree".to_owned(),
-        shortcut: "",
+        shortcut: String::new(),
         category: "View",
         command: AppCommand::ExplorerToggleTree,
     });
@@ -108,9 +110,9 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
         cmds.push(PaletteCommand {
             label: format!("Theme: {}", pref.label()),
             shortcut: if pref == ThemePreference::System {
-                "Ctrl+T"
+                shortcut_label("T")
             } else {
-                ""
+                String::new()
             },
             category: "Appearance",
             command: AppCommand::SetTheme(pref),
@@ -119,13 +121,13 @@ pub fn available_palette_commands(state: &AppState) -> Vec<PaletteCommand> {
 
     cmds.push(PaletteCommand {
         label: "Keyboard Shortcuts".to_owned(),
-        shortcut: "",
+        shortcut: String::new(),
         category: "Help",
         command: AppCommand::ShowShortcutsDialog(true),
     });
     cmds.push(PaletteCommand {
         label: "About DiskPilot".to_owned(),
-        shortcut: "",
+        shortcut: String::new(),
         category: "Help",
         command: AppCommand::ShowAboutDialog(true),
     });
@@ -801,7 +803,7 @@ pub fn render_command_palette(
                                 format!("[{}]  {}", item.category, item.label),
                             );
                             if !item.shortcut.is_empty() {
-                                resp.clone().on_hover_text(item.shortcut);
+                                resp.clone().on_hover_text(&item.shortcut);
                             }
                             if resp.clicked() {
                                 result = Some(item.command.clone());
@@ -831,17 +833,17 @@ pub fn render_help_dialogs(ctx: &egui::Context, state: &mut AppState, palette: &
                     .striped(true)
                     .show(ui, |ui| {
                         for (k, desc) in [
-                            ("Ctrl+1 .. Ctrl+9", "Switch workspace screen"),
-                            ("Ctrl+K", "Open Command Palette"),
-                            ("Ctrl+B", "Toggle Navigation Pane"),
-                            ("Ctrl+F", "Search / Focus File Explorer"),
-                            ("Ctrl+O", "Open Folder for Scan"),
-                            ("Ctrl+T", "Cycle Theme (System / Light / Dark)"),
-                            ("Alt+Left / Alt+Right", "Explorer Back / Forward"),
-                            ("Backspace", "Explorer Up to Parent"),
-                            ("Enter", "Open selected directory"),
-                            ("F5", "Refresh Volumes"),
-                            ("Esc", "Cancel active scan or close modal"),
+                            (shortcut_label("1 .. 9"), "Switch workspace screen"),
+                            (shortcut_label("K"), "Open Command Palette"),
+                            (shortcut_label("B"), "Toggle Navigation Pane"),
+                            (shortcut_label("F"), "Search / Focus File Explorer"),
+                            (shortcut_label("O"), "Open Folder for Scan"),
+                            (shortcut_label("T"), "Cycle Theme (System / Light / Dark)"),
+                            ("Alt+Left / Alt+Right".to_owned(), "Explorer Back / Forward"),
+                            ("Backspace".to_owned(), "Explorer Up to Parent"),
+                            ("Enter".to_owned(), "Open selected directory"),
+                            ("F5".to_owned(), "Refresh Volumes"),
+                            ("Esc".to_owned(), "Cancel active scan or close modal"),
                         ] {
                             ui.monospace(k);
                             ui.label(desc);
