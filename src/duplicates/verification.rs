@@ -1,6 +1,5 @@
 use std::fs::{self, Metadata};
 use std::path::Path;
-use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 
@@ -102,7 +101,6 @@ fn extract_file_identity(meta: &Metadata) -> Option<String> {
         // without unstable `windows_by_handle`; return None so conservative
         // revalidation is used instead of relying solely on path + mtime.
         let _ = meta;
-        let _ = SystemTime::UNIX_EPOCH;
         None
     }
 }
