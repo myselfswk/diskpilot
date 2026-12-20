@@ -5,7 +5,7 @@ use chrono::{Duration, Utc};
 use uuid::Uuid;
 
 use diskpilot::analysis::{FileCategory, analyze_scan, layout_children};
-use diskpilot::app::validate_reveal_path;
+use diskpilot::app::{resolve_global_shortcut, validate_reveal_path};
 use diskpilot::cleanup::CleanupCandidate;
 use diskpilot::config::{
     AppConfig, ConfigLoadOutcome, ExplorerSortColumn, WorkspaceConfig, load_config, save_config,
@@ -851,4 +851,189 @@ fn dashboard_recent_activity_merges_and_sorts_newest_first() {
     assert_eq!(items[1].kind, ActivityKind::Cleanup);
     assert_eq!(items[2].kind, ActivityKind::Scan);
     assert_eq!(items[2].status, "completed");
+}
+
+#[test]
+fn global_shortcuts_respect_command_modifier_and_text_focus() {
+    use diskpilot::config::ThemePreference;
+    use eframe::egui::{Key, Modifiers};
+
+    let macos_cmd = Modifiers {
+        command: true,
+        mac_cmd: true,
+        ctrl: false,
+        ..Modifiers::NONE
+    };
+    let win_linux_ctrl = Modifiers {
+        command: true,
+        ctrl: true,
+        mac_cmd: false,
+        ..Modifiers::NONE
+    };
+    let raw_ctrl_without_command = Modifiers {
+        command: false,
+        ctrl: true,
+        mac_cmd: false,
+        ..Modifiers::NONE
+    };
+
+    // macOS Cmd+K / Cmd+1..9 / Cmd+F / Cmd+B / Cmd+O / Cmd+T work
+    assert!(matches!(
+        resolve_global_shortcut(
+            macos_cmd,
+            Key::K,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ToggleCommandPalette)
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            macos_cmd,
+            Key::Num4,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::Navigate(NavSection::FileExplorer))
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            macos_cmd,
+            Key::T,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::SetTheme(ThemePreference::Light))
+    ));
+
+    // Windows/Linux Ctrl+K / Ctrl+O / Ctrl+B work
+    assert!(matches!(
+        resolve_global_shortcut(
+            win_linux_ctrl,
+            Key::K,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ToggleCommandPalette)
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            win_linux_ctrl,
+            Key::O,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::BrowseScanRoot)
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            win_linux_ctrl,
+            Key::B,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ToggleNavPane)
+    ));
+
+    // Incorrect modifier (raw Ctrl when egui command modifier is false) is rejected
+    assert!(
+        resolve_global_shortcut(
+            raw_ctrl_without_command,
+            Key::K,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        )
+        .is_none()
+    );
+    assert!(
+        resolve_global_shortcut(
+            raw_ctrl_without_command,
+            Key::Num1,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        )
+        .is_none()
+    );
+
+    // Text input focus suppresses F5 and Backspace, but still allows Cmd/Ctrl+K
+    assert!(
+        resolve_global_shortcut(
+            Modifiers::NONE,
+            Key::F5,
+            true,
+            NavSection::FileExplorer,
+            ThemePreference::System
+        )
+        .is_none()
+    );
+    assert!(
+        resolve_global_shortcut(
+            Modifiers::NONE,
+            Key::Backspace,
+            true,
+            NavSection::FileExplorer,
+            ThemePreference::System
+        )
+        .is_none()
+    );
+    assert!(matches!(
+        resolve_global_shortcut(
+            macos_cmd,
+            Key::K,
+            true,
+            NavSection::FileExplorer,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ToggleCommandPalette)
+    ));
+
+    // Unfocused F5 / Backspace and Alt+Arrow navigation in FileExplorer
+    assert!(matches!(
+        resolve_global_shortcut(
+            Modifiers::NONE,
+            Key::F5,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        ),
+        Some(AppCommand::RefreshVolumes)
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            Modifiers::NONE,
+            Key::Backspace,
+            false,
+            NavSection::FileExplorer,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ExplorerUp)
+    ));
+    assert!(matches!(
+        resolve_global_shortcut(
+            Modifiers::ALT,
+            Key::ArrowLeft,
+            false,
+            NavSection::FileExplorer,
+            ThemePreference::System
+        ),
+        Some(AppCommand::ExplorerBack)
+    ));
+    assert!(
+        resolve_global_shortcut(
+            Modifiers::ALT,
+            Key::ArrowLeft,
+            false,
+            NavSection::Dashboard,
+            ThemePreference::System
+        )
+        .is_none()
+    );
 }

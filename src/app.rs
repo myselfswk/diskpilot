@@ -1111,65 +1111,37 @@ impl DiskPilotApp {
         let wants_text = ctx.egui_wants_keyboard_input();
         let mut cmd = None;
         ctx.input(|i| {
-            if i.modifiers.ctrl {
-                for (idx, section) in NavSection::ALL.iter().enumerate() {
-                    let key = match idx {
-                        0 => Some(egui::Key::Num1),
-                        1 => Some(egui::Key::Num2),
-                        2 => Some(egui::Key::Num3),
-                        3 => Some(egui::Key::Num4),
-                        4 => Some(egui::Key::Num5),
-                        5 => Some(egui::Key::Num6),
-                        6 => Some(egui::Key::Num7),
-                        7 => Some(egui::Key::Num8),
-                        8 => Some(egui::Key::Num9),
-                        _ => None,
-                    };
-                    if let Some(k) = key
-                        && i.key_pressed(k)
-                    {
-                        cmd = Some(AppCommand::Navigate(*section));
-                    }
-                }
-                if i.key_pressed(egui::Key::F) {
-                    cmd = Some(AppCommand::Navigate(NavSection::FileExplorer));
-                }
-                if i.key_pressed(egui::Key::K) {
-                    cmd = Some(AppCommand::ToggleCommandPalette);
-                }
-                if i.key_pressed(egui::Key::B) {
-                    cmd = Some(AppCommand::ToggleNavPane);
-                }
-                if i.key_pressed(egui::Key::O) {
-                    cmd = Some(AppCommand::BrowseScanRoot);
-                }
-                if i.key_pressed(egui::Key::T) {
-                    let next = match self.state.config.theme {
-                        crate::config::ThemePreference::System => {
-                            crate::config::ThemePreference::Light
-                        }
-                        crate::config::ThemePreference::Light => {
-                            crate::config::ThemePreference::Dark
-                        }
-                        crate::config::ThemePreference::Dark => {
-                            crate::config::ThemePreference::System
-                        }
-                    };
-                    cmd = Some(AppCommand::SetTheme(next));
-                }
-            } else if i.modifiers.alt && self.state.active_section == NavSection::FileExplorer {
-                if i.key_pressed(egui::Key::ArrowLeft) {
-                    cmd = Some(AppCommand::ExplorerBack);
-                } else if i.key_pressed(egui::Key::ArrowRight) {
-                    cmd = Some(AppCommand::ExplorerForward);
-                }
-            } else if !wants_text {
-                if i.key_pressed(egui::Key::F5) {
-                    cmd = Some(AppCommand::RefreshVolumes);
-                } else if i.key_pressed(egui::Key::Backspace)
-                    && self.state.active_section == NavSection::FileExplorer
+            const SHORTCUT_KEYS: [egui::Key; 18] = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+                egui::Key::Num9,
+                egui::Key::F,
+                egui::Key::K,
+                egui::Key::B,
+                egui::Key::O,
+                egui::Key::T,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::F5,
+                egui::Key::Backspace,
+            ];
+            for key in SHORTCUT_KEYS {
+                if i.key_pressed(key)
+                    && let Some(resolved) = resolve_global_shortcut(
+                        i.modifiers,
+                        key,
+                        wants_text,
+                        self.state.active_section,
+                        self.state.config.theme,
+                    )
                 {
-                    cmd = Some(AppCommand::ExplorerUp);
+                    cmd = Some(resolved);
                 }
             }
 
@@ -1186,6 +1158,69 @@ impl DiskPilotApp {
         });
         cmd
     }
+}
+
+/// Resolve a global application keyboard shortcut using egui's cross-platform
+/// `modifiers.command` (`Cmd` on macOS, `Ctrl` on Windows/Linux).
+pub fn resolve_global_shortcut(
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+    wants_text: bool,
+    active_section: NavSection,
+    current_theme: crate::config::ThemePreference,
+) -> Option<AppCommand> {
+    if modifiers.command && !modifiers.alt {
+        let nav_idx = match key {
+            egui::Key::Num1 => Some(0),
+            egui::Key::Num2 => Some(1),
+            egui::Key::Num3 => Some(2),
+            egui::Key::Num4 => Some(3),
+            egui::Key::Num5 => Some(4),
+            egui::Key::Num6 => Some(5),
+            egui::Key::Num7 => Some(6),
+            egui::Key::Num8 => Some(7),
+            egui::Key::Num9 => Some(8),
+            _ => None,
+        };
+        if let Some(idx) = nav_idx {
+            return NavSection::ALL.get(idx).copied().map(AppCommand::Navigate);
+        }
+        return match key {
+            egui::Key::F => Some(AppCommand::Navigate(NavSection::FileExplorer)),
+            egui::Key::K => Some(AppCommand::ToggleCommandPalette),
+            egui::Key::B => Some(AppCommand::ToggleNavPane),
+            egui::Key::O => Some(AppCommand::BrowseScanRoot),
+            egui::Key::T => {
+                let next = match current_theme {
+                    crate::config::ThemePreference::System => crate::config::ThemePreference::Light,
+                    crate::config::ThemePreference::Light => crate::config::ThemePreference::Dark,
+                    crate::config::ThemePreference::Dark => crate::config::ThemePreference::System,
+                };
+                Some(AppCommand::SetTheme(next))
+            }
+            _ => None,
+        };
+    }
+
+    if !modifiers.command && modifiers.alt && active_section == NavSection::FileExplorer {
+        return match key {
+            egui::Key::ArrowLeft => Some(AppCommand::ExplorerBack),
+            egui::Key::ArrowRight => Some(AppCommand::ExplorerForward),
+            _ => None,
+        };
+    }
+
+    if !modifiers.command && !modifiers.alt && !wants_text {
+        return match key {
+            egui::Key::F5 => Some(AppCommand::RefreshVolumes),
+            egui::Key::Backspace if active_section == NavSection::FileExplorer => {
+                Some(AppCommand::ExplorerUp)
+            }
+            _ => None,
+        };
+    }
+
+    None
 }
 
 impl eframe::App for DiskPilotApp {
