@@ -31,6 +31,11 @@ Compare the output against the corresponding entry in `SHA256SUMS.txt` before ex
 - **macOS**: Extract the `.tar.gz` archive and run `./diskpilot` from Terminal. (Unsigned binaries may require allowing execution in *System Settings → Privacy & Security*.)
 - **Linux**: Extract the `.tar.gz` archive and run `./diskpilot`. Requires a desktop environment (X11 or Wayland) and `xdg-open` / FreeDesktop Trash support for OS integration.
 
+### Upgrade & Uninstall (Windows Portable)
+
+- **Upgrade**: Download and verify the new `.zip` archive, extract it, and replace the previous `diskpilot.exe` folder. Settings, scan history, and quarantine records are preserved in `%APPDATA%\diskpilot\DiskPilot\`.
+- **Uninstall**: Restore any needed files from Quarantine first, then delete the extracted `diskpilot.exe` folder. To remove stored settings and history, delete `%APPDATA%\diskpilot\DiskPilot\` (and `%LOCALAPPDATA%\diskpilot\DiskPilot\` if present).
+
 ## Option 2: Build from Source
 
 ### Prerequisites

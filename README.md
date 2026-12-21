@@ -2,6 +2,13 @@
 
 DiskPilot is a privacy-focused, offline-first, open-source desktop storage management application written entirely in Rust (`eframe`/`egui`).
 
+> **Platform Availability**: DiskPilot currently works on **Windows only**. **macOS** and **Linux** support are currently in progress (pending native platform verification).
+
+## Screenshots
+
+### Dashboard Overview (Windows)
+![DiskPilot Dashboard](docs/screenshots/dashboard.png)
+
 ## Key Capabilities
 
 - **Desktop-Native Workspace**: Menu bar, contextual toolbar, resizable/collapsible navigation pane and Details Inspector, status bar, `Ctrl+K` Command Palette, and persisted Dark / Light / System themes.
@@ -27,9 +34,9 @@ DiskPilot is a privacy-focused, offline-first, open-source desktop storage manag
 
 | Platform | Target | Status |
 |---|---|---|
-| Windows 10 / 11 (x64) | `x86_64-pc-windows-msvc` | Primary runtime-verified target |
-| macOS (Apple Silicon / Intel) | `aarch64-apple-darwin`, `x86_64-apple-darwin` | Supported in code & CI (requires macOS runtime verification) |
-| Linux (x64, X11 / Wayland) | `x86_64-unknown-linux-gnu` | Supported in code & CI (requires Linux runtime verification) |
+| Windows 10 / 11 (x64) | `x86_64-pc-windows-msvc` | **Working / Natively Verified** |
+| macOS (Apple Silicon / Intel) | `aarch64-apple-darwin`, `x86_64-apple-darwin` | **In Progress** (pending native macOS testing) |
+| Linux (x64, X11 / Wayland) | `x86_64-unknown-linux-gnu` | **In Progress** (pending native Linux testing) |
 
 See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) for platform-specific behavior, filesystem guarantees, and limitations.
 

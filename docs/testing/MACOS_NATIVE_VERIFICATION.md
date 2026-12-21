@@ -9,8 +9,8 @@
 
 Expected repository state before starting:
 
-- **Branch**: `advance-features`
-- **Baseline Commit**: `f5e64fca9b68f21b7c03eadac79fe92e5d2b4dd1`
+- **Branch**: `build-stagging` (or `master` / `advance-features`)
+- **Baseline Commit**: `ea48f1c6d9b9a3d3aca36541b63b14c7f2f0240c` (plus any approved Phase 8.2C local/pushed updates)
 - **Working Tree**: Clean
 
 Commands on the Mac mini:
@@ -18,12 +18,12 @@ Commands on the Mac mini:
 ```bash
 git clone https://github.com/myselfswk/diskpilot.git
 cd diskpilot
-git checkout advance-features
+git checkout build-stagging
 git rev-parse HEAD
 git status --short --branch
 ```
 
-Confirm `git rev-parse HEAD` outputs `f5e64fca9b68f21b7c03eadac79fe92e5d2b4dd1`.
+Confirm `git rev-parse HEAD` outputs `ea48f1c6d9b9a3d3aca36541b63b14c7f2f0240c` (or the latest approved commit hash).
 
 ---
 
@@ -33,8 +33,8 @@ Confirm `git rev-parse HEAD` outputs `f5e64fca9b68f21b7c03eadac79fe92e5d2b4dd1`.
 - **Xcode Command Line Tools** (`xcode-select --install`): Required for the Apple C compiler (`clang`) and linker used by `libsqlite3-sys` (`rusqlite` `bundled` feature), `blake3`, and macOS system frameworks (`eframe`/`wgpu`/`rfd`/`trash`).
 - **Rust Toolchain**: Stable toolchain supporting **Rust 2024 edition** (`rustup` recommended; CI verified on `rustc 1.100.1`).
 - **Targets**:
-  - Apple Silicon Macs: `aarch64-apple-darwin`
-  - Intel Macs: `x86_64-apple-darwin`
+  - Apple Silicon Macs: `rustup target add aarch64-apple-darwin` -> `cargo build --release --locked --target aarch64-apple-darwin`
+  - Intel Macs: `rustup target add x86_64-apple-darwin` -> `cargo build --release --locked --target x86_64-apple-darwin`
   - *(Note: Verifying on an Apple Silicon Mac mini tests `aarch64-apple-darwin` only; it does not prove `x86_64-apple-darwin` runtime compatibility.)*
 - **macOS Native Dependencies**: Uses system frameworks via transitive crates (`objc2`, `core-foundation`, `core-graphics`, `metal` via `wgpu`, `trash`, `rfd`). No Homebrew packages are required.
 
@@ -48,6 +48,7 @@ Confirm `git rev-parse HEAD` outputs `f5e64fca9b68f21b7c03eadac79fe92e5d2b4dd1`.
 Run the prepared script (`scripts/macos-verify.sh`), which checks OS/toolchain info, baseline commit, formatting, compilation, Clippy, tests, and release build without launching the GUI or mutating any files:
 
 ```bash
+bash -n scripts/macos-verify.sh
 chmod +x scripts/macos-verify.sh
 ./scripts/macos-verify.sh
 ```
