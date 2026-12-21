@@ -18,9 +18,11 @@ DiskPilot targets Windows 10/11, macOS, and Linux using a single Rust codebase (
 
 ## 2. Verification Status (v0.1.0)
 
-- **Windows (`x86_64-pc-windows-msvc`)**: Compiled, tested (unit + integration), and runtime-verified interactively (GUI launch, volume detection, scan, duplicate detection, cleanup/quarantine tests).
-- **macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`)**: Platform primitives implemented and configured in GitHub Actions CI (`macos-latest`); requires macOS host execution for runtime GUI verification.
-- **Linux (`x86_64-unknown-linux-gnu`)**: Platform primitives implemented and configured in GitHub Actions CI (`ubuntu-latest`); requires Linux desktop host execution for runtime GUI/Trash verification.
+| Platform | Status | Details |
+|---|---|---|
+| **Windows** (`x86_64-pc-windows-msvc`) | **Natively verified** | Compiled, tested (65/65 unit + integration tests), and runtime GUI smoke-tested on Windows 10/11 (`x86_64`). |
+| **macOS** (`aarch64-apple-darwin`, `x86_64-apple-darwin`) | **Pending native Mac mini testing** | Compiled and unit-tested in GitHub Actions CI (`macos-latest`); native GUI/APFS/Finder/Trash verification prepared in [MACOS_NATIVE_VERIFICATION.md](testing/MACOS_NATIVE_VERIFICATION.md). |
+| **Linux** (`x86_64-unknown-linux-gnu`) | **Pending native Linux testing** | Compiled and unit-tested in GitHub Actions CI (`ubuntu-latest`); native desktop/Wayland/X11/Trash verification prepared in [LINUX_NATIVE_VERIFICATION.md](testing/LINUX_NATIVE_VERIFICATION.md). |
 
 ## 3. Platform-Specific Notes & Limitations
 
