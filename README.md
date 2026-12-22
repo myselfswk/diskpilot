@@ -54,6 +54,25 @@ Run the application:
 cargo run --release --locked
 ```
 
+### Build & Run on macOS
+
+On macOS (`Xcode Command Line Tools` + Rust stable toolchain):
+
+```bash
+# Build the release binary
+cargo build --release --locked
+
+# Run directly
+./target/release/diskpilot
+
+# Or build a runnable DiskPilot.app bundle + portable .tar.gz in dist/
+chmod +x scripts/package-macos.sh
+./scripts/package-macos.sh
+open dist/DiskPilot.app
+```
+
+> **macOS Build Status**: `x86_64-apple-darwin` release build, `scripts/macos-verify.sh` (all 69 tests + Clippy), and binary launch are verified on `macOS 15.8.4` (`x86_64`). `aarch64-apple-darwin` and the full interactive GUI/APFS checklist in [docs/testing/MACOS_NATIVE_VERIFICATION.md](docs/testing/MACOS_NATIVE_VERIFICATION.md) remain pending.
+
 For platform-specific build dependencies and portable archive installation, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ## Keyboard Shortcuts
