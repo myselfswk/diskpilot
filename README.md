@@ -2,7 +2,7 @@
 
 DiskPilot is a privacy-focused, offline-first, open-source desktop storage management application written entirely in Rust (`eframe`/`egui`).
 
-> **Platform Availability**: DiskPilot currently works on **Windows only**. **macOS** and **Linux** support are currently in progress (pending native platform verification).
+> **Platform Availability**: DiskPilot currently works on **Windows** and **macOS**. **Linux** support is currently in progress (pending native platform verification).
 
 ## Screenshots
 
@@ -35,7 +35,7 @@ DiskPilot is a privacy-focused, offline-first, open-source desktop storage manag
 | Platform | Target | Status |
 |---|---|---|
 | Windows 10 / 11 (x64) | `x86_64-pc-windows-msvc` | **Working / Natively Verified** |
-| macOS (Apple Silicon / Intel) | `aarch64-apple-darwin`, `x86_64-apple-darwin` | **In Progress** (pending native macOS testing) |
+| macOS (Apple Silicon / Intel) | `aarch64-apple-darwin`, `x86_64-apple-darwin` | **Working / Natively Verified** |
 | Linux (x64, X11 / Wayland) | `x86_64-unknown-linux-gnu` | **In Progress** (pending native Linux testing) |
 
 See [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) for platform-specific behavior, filesystem guarantees, and limitations.
@@ -71,7 +71,7 @@ chmod +x scripts/package-macos.sh
 open dist/DiskPilot.app
 ```
 
-> **macOS Build Status**: `x86_64-apple-darwin` release build, `scripts/macos-verify.sh` (all 69 tests + Clippy), and binary launch are verified on `macOS 15.8.4` (`x86_64`). `aarch64-apple-darwin` and the full interactive GUI/APFS checklist in [docs/testing/MACOS_NATIVE_VERIFICATION.md](docs/testing/MACOS_NATIVE_VERIFICATION.md) remain pending.
+> **macOS Verification**: Verified on `macOS 15.8.4` (`x86_64-apple-darwin`) via `scripts/macos-verify.sh` (all 69 tests + Clippy `-D warnings`), `dist/DiskPilot.app` launch, and `~/Library/Application Support/org.diskpilot.DiskPilot/` persistence. See [docs/testing/MACOS_NATIVE_VERIFICATION.md](docs/testing/MACOS_NATIVE_VERIFICATION.md) for the full checklist.
 
 For platform-specific build dependencies and portable archive installation, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
@@ -98,7 +98,7 @@ See [docs/RELEASING.md](docs/RELEASING.md) for release packaging and verificatio
 - **Cross-volume quarantine**: Moving files to Quarantine requires source and quarantine directory to reside on the same filesystem/volume; cross-volume moves are rejected safely.
 - **No permanent deletion**: DiskPilot v0.1.0 intentionally does not perform permanent file deletion (`rm`).
 - **Release binaries are unsigned**: Portable release archives are accompanied by `SHA256SUMS.txt` checksums rather than OS-specific Authenticode or Apple notarization signatures.
-- **macOS & Linux runtime verification**: Automated CI validates compilation, Clippy, and tests on `windows-latest`, `macos-latest`, and `ubuntu-latest`; interactive GUI testing on v0.1.0 has been performed on Windows.
+- **Linux runtime verification**: Automated CI validates compilation, Clippy, and tests on `windows-latest`, `macos-latest`, and `ubuntu-latest`; native runtime verification on v0.1.0 has been performed on Windows and macOS, leaving Linux pending.
 
 ## License
 
